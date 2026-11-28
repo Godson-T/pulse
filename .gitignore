@@ -1,5 +1,5 @@
 # Virtual environments
-Notication_System/
+Notication_Systems/
 .venv/
 venv/
 
@@ -10,3 +10,4 @@ __pycache__/
 
 # Environment secrets
 .env
+requirements.txt

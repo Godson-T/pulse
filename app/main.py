@@ -1,7 +1,12 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, WebSocketException
 from fastapi.responses import HTMLResponse, FileResponse
+from models import Base
+from database import engine
+
+
 
 app = FastAPI()
+Base.metadata.create_all(bind=engine)
 
 
 class connectionManager:
