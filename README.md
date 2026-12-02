@@ -1,56 +1,91 @@
 # Pulse
 
-A real-time messaging service built with **FastAPI, WebSockets, JavaScript, and HTML**.
+A real-time messaging service built with FastAPI, WebSockets,
+PostgreSQL, SQLAlchemy, and JWT authentication.
 
 ## Overview
 
-Pulse is a real-time messaging application that allows users to communicate with other users in the same room without refreshing the webpage.
+Pulse is a backend-focused messaging application that enables
+real-time communication between authenticated users within
+isolated chat rooms.
 
-It uses WebSockets to establish persistent, bidirectional communication between the client and server. Users can create rooms, join existing active rooms, and exchange messages in real time.
-
-The current implementation uses an in-memory connection manager to organize WebSocket connections by room.
+The application is being developed incrementally to explore
+backend architecture, authentication, database management,
+asynchronous programming, and distributed systems.
 
 ## Features
 
-- **Active Rooms:** View the rooms that currently have active connections.
-- **Create Rooms:** Enter a room name to create a new room if it does not already exist.
-- **Join Existing Rooms:** Join an existing room by entering its name.
-- **Room-Based Broadcasting:** Send messages to all connected clients in the same room.
-- **Room Isolation:** Messages are delivered only to clients connected to the corresponding room.
-- **Automatic Room Cleanup:** Empty rooms are automatically removed when their last connected client disconnects.
-- **Dynamic Chat Interface:** The active rooms section automatically hides after successfully joining a room.
+- Real-time bidirectional communication using WebSockets.
+- Room-based messaging and message isolation.
+- Dynamic active room listing.
+- Automatic cleanup of inactive rooms.
+- PostgreSQL-backed user registration.
+- Argon2id password hashing and verification.
+- JWT-based authentication and authorization.
+- First-message WebSocket authentication.
+- Five-second WebSocket authentication timeout.
+- Database-backed user identity verification.
+- JWT expiration checks before message broadcasting.
+- Non-blocking database lookup using worker threads.
+- Database transaction rollback and constraint-specific error handling.
 
 ## Tech Stack
 
 | Technology | Purpose |
 |---|---|
-| Python | Backend programming language |
-| FastAPI | Backend framework |
-| WebSockets | Real-time, bidirectional communication |
-| JavaScript | Frontend interaction and WebSocket client |
-| HTML | Webpage structure |
+| Python | Backend development |
+| FastAPI | REST API and WebSocket framework |
+| WebSockets | Real-time communication |
+| PostgreSQL | Relational database |
+| SQLAlchemy | ORM and transaction management |
+| Pydantic | Request and response validation |
+| Argon2id | Password hashing |
+| PyJWT | JWT generation and verification |
+| asyncio | Asynchronous task execution |
+| JavaScript | Client-side WebSocket communication |
+| HTML | Browser interface |
 
-## How It Works
+## Architecture
 
-Pulse uses a room-based connection management system to organize connected clients.
+```mermaid
+flowchart TD
+    Client[Browser Client]
 
-### Connection Workflow
+    Client -->|HTTP Registration and Login| API[FastAPI REST API]
+    API --> Auth[Authentication Service]
+    Auth --> DB[(PostgreSQL)]
+    Auth --> JWT[JWT Generation]
+    JWT --> Client
 
-1. A user opens the Pulse application.
-2. The frontend requests the currently active rooms from the `/get_rooms` endpoint.
-3. The user enters a room name.
-4. The browser establishes a WebSocket connection using the room ID and client ID.
-5. The FastAPI server accepts the connection and registers the client in the corresponding room.
-6. If the room does not exist, the server creates it.
-7. When a client sends a message, the server broadcasts it to all connected clients in that room.
-8. When a client disconnects, its WebSocket connection is removed from the room.
-9. If the room has no remaining connections, the server removes the room.
+    Client -->|WebSocket Connection| WS[WebSocket Endpoint]
+    WS --> Verify[JWT Verification]
+    Verify --> User[Database User Verification]
+    User --> DB
 
-### Room Management
+    User --> Manager[Connection Manager]
+    Manager --> RoomA[Room A]
+    Manager --> RoomB[Room B]
+    Manager --> RoomC[Room C]
+```
 
-The connection manager maintains active WebSocket connections using a Python dictionary.
+### Authentication Workflow
 
-Conceptual representation:
+1. A user registers through the authentication API.
+2. The password is hashed using Argon2id.
+3. User information is stored in PostgreSQL.
+4. The user logs in using their credentials.
+5. The server verifies the password and generates a JWT.
+6. The client establishes a WebSocket connection.
+7. The JWT is transmitted as the first WebSocket message.
+8. The server validates the token and verifies the user's existence.
+9. The authenticated connection is registered in the requested room.
+
+Unauthenticated connections are not permitted to join chat rooms.
+
+### Connection Management
+
+Active WebSocket connections are maintained using an in-memory
+dictionary.
 
 ```python
 rooms = {
@@ -59,171 +94,385 @@ rooms = {
 }
 ```
 
-Each room ID maps to a list of connected WebSocket clients.
+Each room maintains its own connections, allowing messages to be
+broadcast exclusively to clients within that room.
 
-This allows the server to broadcast messages to a specific room instead of broadcasting them to every connected client.
+Empty rooms are automatically removed when their last connection
+disconnects.
 
-**Note:** Room information is currently stored in server memory. It is temporary and is lost when the server process stops or restarts.
+### WebSocket Authentication
+
+Pulse uses first-message authentication instead of transmitting
+JWTs through URL query parameters.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as FastAPI
+    participant D as PostgreSQL
+
+    C->>S: POST /auth/login
+    S->>D: Retrieve user
+    D-->>S: User information
+    S->>S: Verify password
+    S-->>C: JWT access token
+
+    C->>S: Establish WebSocket connection
+    S-->>C: Accept connection
+    C->>S: Send JWT
+    S->>S: Verify signature and expiration
+    S->>D: Verify user existence
+    D-->>S: User information
+
+    alt Authentication successful
+        S->>S: Register connection in room
+        C->>S: Send chat message
+        S-->>C: Broadcast message
+    else Authentication failed
+        S-->>C: Close connection (1008)
+    end
+```
+
+The authentication token must be received within five seconds.
+Invalid, expired, or missing tokens result in connection closure.
 
 ## Getting Started
 
-Follow these steps to run Pulse locally.
+### Prerequisites
+
+- Python 3.10+
+- PostgreSQL
+- Git
 
 ### 1. Clone the repository
 
 ```bash
 git clone https://github.com/Godson-T/pulse.git
-```
-
-### 2. Navigate to the project directory
-
-```bash
 cd pulse
 ```
 
-### 3. Create a virtual environment
+### 2. Create a virtual environment
 
 ```bash
 python -m venv .venv
 ```
 
-Activate it on Windows:
+Windows:
 
 ```bash
 .venv\Scripts\activate
 ```
 
-On Linux or macOS:
+Linux or macOS:
 
 ```bash
 source .venv/bin/activate
 ```
 
-### 4. Install dependencies
+### 3. Install dependencies
+
+If a requirements file is available:
 
 ```bash
-pip install fastapi uvicorn[standard]
+pip install -r requirements.txt
 ```
 
-### 5. Start the development server
+Otherwise:
+
+```bash
+pip install fastapi "uvicorn[standard]" sqlalchemy psycopg2-binary python-dotenv "pwdlib[argon2]" PyJWT
+```
+
+### 4. Configure PostgreSQL
+
+Create a PostgreSQL database named `pulse_db` and a dedicated
+application role named `pulse_user`.
+
+Configure the role with the permissions required by the application.
+
+### 5. Configure environment variables
+
+Create a `.env` file in the project root.
+
+```env
+DATABASE_URL=postgresql://pulse_user:YOUR_PASSWORD@localhost:5432/pulse_db
+JWT_SECRET=YOUR_SECRET_KEY
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+```
+
+Generate a secure JWT secret:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Never commit actual credentials or secret keys to version control.
+
+### 6. Run the application
 
 ```bash
 uvicorn main:app --reload
 ```
 
-### 6. Open Pulse
+| Resource | URL |
+|---|---|
+| Application | http://localhost:8000 |
+| Swagger UI | http://localhost:8000/docs |
+| ReDoc | http://localhost:8000/redoc |
 
-Visit:
-
-```text
-http://127.0.0.1:8000/
-```
-
-Open multiple browser tabs to test communication between different clients and rooms.
-
-## API Endpoints
+## API Reference
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/` | Serves the chat interface |
-| GET | `/get_rooms` | Returns the currently active room names |
-| WebSocket | `/ws/{room_id}/{client_id}` | Establishes a WebSocket connection for a client in a specific room |
+| GET | `/` | Serve the chat interface |
+| GET | `/get_rooms` | Retrieve active rooms |
+| POST | `/auth/register` | Register a new user |
+| POST | `/auth/login` | Authenticate a user and issue a JWT |
+| WebSocket | `/ws/{room_id}/{client_id}` | Establish an authenticated WebSocket connection |
 
-### WebSocket Example
+### Register
 
-```text
-ws://127.0.0.1:8000/ws/room-A/12345
+`POST /auth/register`
+
+Request:
+
+```json
+{
+  "username": "alex",
+  "password": "example_password"
+}
 ```
 
-Here:
+Response — `201 Created`:
 
-- `room-A` identifies the room.
-- `12345` identifies the client in the current implementation.
+```json
+{
+  "id": 1,
+  "username": "alex",
+  "message": "Successfully registered"
+}
+```
 
-The client ID is currently a temporary identifier, not an authenticated user identity.
+### Login
+
+`POST /auth/login`
+
+Request:
+
+```json
+{
+  "username": "alex",
+  "password": "example_password"
+}
+```
+
+Response — `200 OK`:
+
+```json
+{
+  "access_token": "<JWT_ACCESS_TOKEN>",
+  "token_type": "bearer"
+}
+```
+
+### Authentication Status Codes
+
+| Status Code | Description |
+|---|---|
+| 200 | Successful login |
+| 201 | Successful registration |
+| 401 | Invalid username or password |
+| 409 | Username already exists |
+| 422 | Request validation failed |
+
+### WebSocket Usage
+
+Log in through the authentication API and obtain an access token.
+
+Open the browser developer console:
+
+```javascript
+const ws = new WebSocket(
+    "ws://localhost:8000/ws/room1/123"
+);
+
+ws.onopen = () => {
+    ws.send("YOUR_ACCESS_TOKEN");
+};
+
+ws.onmessage = (event) => {
+    console.log(event.data);
+};
+
+ws.onclose = (event) => {
+    console.log("Closed:", event.code);
+};
+```
+
+After authentication has completed, send a message:
+
+```javascript
+ws.send("Hello Pulse");
+```
+
+The first WebSocket message must contain the raw JWT.
+
+The WebSocket `onopen` event confirms connection establishment,
+not successful authentication.
+
+### WebSocket Close Codes
+
+| Code | Description |
+|---|---|
+| 1000 | Normal closure |
+| 1008 | Authentication or policy violation |
+| 1006 | Abnormal closure reported by the client |
+
+## Security
+
+The current implementation includes:
+
+- Argon2id password hashing with random salts.
+- Environment-based secret management.
+- JWT signature and expiration verification.
+- Database-enforced username uniqueness.
+- Transaction rollback on database integrity violations.
+- Consistent invalid-credential responses.
+- WebSocket authentication timeout.
+- Database user verification before room registration.
+- Token expiration validation before message broadcasting.
+
+Production deployments should use HTTPS and secure WebSocket
+connections (`wss://`).
+
+## Database Management
+
+Pulse uses PostgreSQL and SQLAlchemy for user management.
+
+Database sessions are created for individual operations and
+closed after use.
+
+WebSocket user lookups execute in worker threads using
+`asyncio.to_thread()` to avoid blocking the asynchronous event loop.
+
+Database constraint violations are handled using transaction
+rollback and constraint-specific exception handling.
+
+Rooms and message history are currently stored in memory or
+not persisted.
 
 ## Testing
 
-The current implementation was manually tested using three browser tabs.
+### Manual Test Results
 
-### Test Setup
-
-| Browser Tab | Room |
+| Test Case | Status |
 |---|---|
-| Tab 1 | Room A |
-| Tab 2 | Room A |
-| Tab 3 | Room B |
-
-### Test Results
-
-| Test Case | Expected Result | Status |
-|---|---|---|
-| Two clients join Room A | Both clients connect successfully | Passed |
-| Client in Room A sends a message | Other Room A clients receive it | Passed |
-| Client in Room A sends a message | Room B clients do not receive it | Passed |
-| One Room A client disconnects | Only that client's connection is removed | Passed |
-| Last client leaves a room | Empty room is removed | Passed |
-| Remaining Room A client sends a message | Messaging continues successfully | Passed |
-| Room B remains connected | Room B is unaffected by Room A disconnections | Passed |
-
-These tests verify room-based broadcasting, room isolation, and WebSocket connection cleanup.
+| Multiple WebSocket connections | Passed |
+| Room-based broadcasting | Passed |
+| Room isolation | Passed |
+| Client disconnection | Passed |
+| Empty room cleanup | Passed |
+| Valid user registration | Passed |
+| Duplicate username rejection | Passed |
+| Invalid registration input | Passed |
+| Valid JWT authentication | Passed |
+| Invalid JWT rejection | Passed |
+| Expired JWT rejection | Passed |
+| Missing JWT rejection | Passed |
+| Concurrent duplicate registration | Pending verification |
+| Active connection token expiration | Pending verification |
+| Automated test suite | Pending |
 
 ## Current Limitations
 
-- Room information is stored in memory and does not persist across server restarts.
-- There is no user authentication yet.
-- Client IDs are temporary and are not linked to registered user accounts.
-- Message history is not stored in a database.
-- The active room list refreshes when the page loads or the current user joins a room. It does not automatically refresh when another user joins or leaves.
-- The current connection manager operates within a single server process.
+- Rooms are maintained in server memory.
+- Message history is not persisted.
+- Client-supplied IDs are still used as message sender labels.
+- Structured JSON messages are not yet implemented.
+- Browser login and registration interfaces are pending.
+- Explicit WebSocket authentication acknowledgement is pending.
+- Idle connections can receive messages after JWT expiration.
+- Active room listings do not automatically refresh.
+- Messaging is limited to a single server process.
+- Automated testing and production deployment are pending.
 
 ## Roadmap
 
-Pulse is being developed incrementally, with the following planned improvements.
-
 ### Phase 1 — Basic WebSocket Communication
+
 - [x] Establish WebSocket connections.
 - [x] Support multiple connected clients.
 - [x] Implement connection management.
 - [x] Handle client disconnections.
 
 ### Phase 2 — Room-Based Messaging
+
 - [x] Implement room-based connection management.
 - [x] Support room creation and joining.
-- [x] Implement room-specific message broadcasting.
-- [x] Add active room listing.
-- [x] Automatically remove empty rooms.
-- [x] Test room isolation using multiple clients.
+- [x] Implement room-specific broadcasting.
+- [x] Display active rooms.
+- [x] Implement automatic room cleanup.
 
-### Phase 3 — Authentication
-- [ ] Implement JWT-based WebSocket authentication.
-- [ ] Associate authenticated users with connections.
-- [ ] Display usernames instead of temporary client IDs.
+### Phase 2.5 — Code Cleanup
 
-### Phase 4 — Database Integration
-- [ ] Integrate PostgreSQL and SQLAlchemy.
-- [ ] Create user, room, and message models.
-- [ ] Persist messages in the database.
-- [ ] Load message history when users join rooms.
+- [x] Improve dead connection handling.
+- [x] Refactor URL structure.
+- [x] Improve naming and code organization.
+
+### Phase 3 — Authentication (In Progress)
+
+- [x] Configure PostgreSQL and application database role.
+- [x] Configure environment variables.
+- [x] Verify database connectivity.
+- [x] Implement the User model.
+- [x] Implement registration and login with JWT.
+- [x] Implement JWT-authenticated WebSocket connections.
+- [ ] Implement verified usernames and structured JSON messages.
+- [ ] Implement frontend login and registration.
+- [ ] Complete authentication tests.
+- [ ] Release `v0.3-auth`.
+
+### Phase 4 — Database Persistence
+
+- [ ] Implement room and message models.
+- [ ] Persist messages in PostgreSQL.
+- [ ] Load the last 50 messages when joining a room.
+- [ ] Retrieve rooms from PostgreSQL.
 
 ### Phase 5 — Notifications
-- [ ] Track unread messages per user.
-- [ ] Deliver missed messages when users come back online.
-- [ ] Implement offline notification functionality.
+
+- [ ] Track the last-read position per user and room.
+- [ ] Deliver missed messages on login.
+- [ ] Implement live unread message badges.
 
 ### Phase 6 — Scalability
+
 - [ ] Integrate Redis Pub/Sub.
-- [ ] Support communication across multiple server instances.
-- [ ] Document the multi-instance architecture.
+- [ ] Synchronize communication across server instances.
+- [ ] Test multi-instance messaging.
 
 ### Phase 7 — Testing and Deployment
-- [ ] Add automated tests for authentication and room management.
-- [ ] Create a Dockerfile and Docker Compose configuration.
-- [ ] Add an architecture diagram.
-- [ ] Document installation, configuration, and deployment.
+
+- [ ] Implement automated tests using pytest.
+- [ ] Create Dockerfile.
+- [ ] Configure Docker Compose.
+- [ ] Document system architecture.
+- [ ] Deploy the application.
+
+### Phase 8 — Administration (Optional)
+
+- [ ] Implement role-based access control.
+- [ ] Implement administrator-only operations.
+- [ ] Implement audit logging.
 
 ## Project Status
 
-**Current Stage: Phase 2 — Room-Based Messaging Completed**
+**Current phase:** Phase 3 — Authentication
 
-The next development milestone is JWT authentication for WebSocket connections.
+**Completed milestone:** JWT-authenticated WebSocket connections.
+
+**Next milestone:** Verified usernames and structured JSON messages.
+
+Pulse is under active development and is not yet intended for
+production use.
