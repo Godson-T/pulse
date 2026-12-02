@@ -2,10 +2,10 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, WebSocketException
 from fastapi.responses import HTMLResponse, FileResponse
 from models import Base
 from database import engine
-
-
+from auth.routes import router as auth_router
 
 app = FastAPI()
+app.include_router(auth_router)
 Base.metadata.create_all(bind=engine)
 
 
@@ -26,7 +26,6 @@ class connectionManager:
         if self.room[room_id] == []:
             self.room.pop(room_id)
 
-        
     async def broadcast(self, message: str, room_id: str):
         for connection in self.room[room_id]:
             await connection.send_text(message)
