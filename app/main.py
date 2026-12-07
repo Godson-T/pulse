@@ -8,6 +8,7 @@ from auth.routes import router as auth_router
 from auth.jwt_utils import decode_token
 import jwt, logging, time, json, asyncio
 from models import User
+from collections import deque
 
 app = FastAPI()
 app.include_router(auth_router)
@@ -17,44 +18,96 @@ logger = logging.getLogger(__name__)
 
 class connectionManager:
     def __init__(self):
-        self.room: dict[str, dict[WebSocket, str]] = {}
+        self.room: dict[str, dict[WebSocket, str]] = {
+            "general": {},
+            "random": {},
+            "tech": {},
+            "projects": {},
+        }
 
     async def connect(self, websocket: WebSocket, room_id: str, username: str):
 
         if room_id in self.room:
             self.room[room_id][websocket] = username
         else:
-            self.room[room_id] = {}
-            self.room[room_id][websocket] = username
+            return False
 
-    def disconnect(self, websocket: WebSocket, room_id: str):
-        room = self.room.get(room_id)
-        if room is None:
-            return
-        room.pop(websocket, None)
-        if not room:
-            self.room.pop(room_id)
+    def disconnect(self, websocket: WebSocket, room_id: str) -> bool:
+        room = self.room.get(room_id, {})
+
+        if websocket in room:
+            room.pop(websocket, None)
+            return True
+        # return false if room didn't exist ,to remove duplicate removal
+        return False
 
     async def broadcast(self, message: dict, room_id: str):
-        for connection in list(self.room.get(room_id, {})):
-            try:
-                await asyncio.wait_for(connection.send_json(message), timeout=2)
-            except WebSocketDisconnect:
-                self.disconnect(connection, room_id)
+        queue = deque([message])
 
-            except asyncio.TimeoutError:
-                self.disconnect(connection, room_id)
+        while queue:
+            message = queue.popleft()
+            for connection in list(self.room.get(room_id, {})):
                 try:
-                    await asyncio.wait_for(connection.close(), timeout=2)
+                    await asyncio.wait_for(connection.send_json(message), timeout=2)
+                except WebSocketDisconnect as e:
+                    username = self.room[room_id].get(connection)
 
+                    if self.disconnect(connection, room_id):
+                        leave_message = {
+                            "type": "leave",
+                            "username": username,
+                            "room": room_id,
+                            "sent_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        queue.append(leave_message)
+
+                    logger.warning(f"Send failed in {room_id}: {type(e).__name__}: {e}")
+
+                except asyncio.TimeoutError as e:
+                    logger.warning(f"Send failed in {room_id}: {type(e).__name__}: {e}")
+
+                    username = self.room[room_id].get(connection)
+
+                    if self.disconnect(connection, room_id):
+                        leave_message = {
+                            "type": "leave",
+                            "username": username,
+                            "room": room_id,
+                            "sent_at": datetime.now(timezone.utc).isoformat(),
+                        }
+
+                        queue.append(leave_message)
+
+                        try:
+                            await asyncio.wait_for(connection.close(), timeout=2)
+
+                        except (
+                            asyncio.TimeoutError,
+                            WebSocketDisconnect,
+                            RuntimeError,
+                            OSError,
+                        ) as e:
+                            logger.warning(
+                                f"Close failed in {room_id}: {type(e).__name__}: {e}"
+                            )
                 except (
-                    asyncio.TimeoutError,
-                    WebSocketDisconnect,
                     RuntimeError,
                     OSError,
-                ):
-                    logger.warning(f"Failed to close WebSocket in room {room_id}")
-                    #log to to  the server the closing this  connection is failed
+                ) as e:
+                    username = self.room[room_id].get(connection)
+                    leave_message = {
+                        "type": "leave",
+                        "username": username,
+                        "room": room_id,
+                        "sent_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    if self.disconnect(connection, room_id):
+                        queue.append(leave_message)
+                        logger.warning(
+                            f"Send failed in {room_id}: {type(e).__name__}: {e}"
+                        )
+                        # log to to  the server the closing this  connection is failed
+
 
 manager = connectionManager()
 
@@ -78,6 +131,10 @@ async def websocket_endpoint(
     room_id: str,
 ):
 
+    if room_id not in manager.room:
+        await websocket.close(code=1008)
+        return
+
     await websocket.accept()
     joined_room = False
     try:
@@ -94,13 +151,23 @@ async def websocket_endpoint(
 
         await manager.connect(websocket, room_id, username)
         joined_room = True
-        message = {"type": "join", "username": username, "room": room_id}
+        message = {
+            "type": "join",
+            "username": username,
+            "room": room_id,
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+        }
 
         await manager.broadcast(message, room_id)
         while True:
             try:
                 data = await websocket.receive_json()
+                room = manager.room.get(room_id, {})
             except json.JSONDecodeError:
+                room = manager.room.get(room_id, {})
+                if websocket not in room:
+                    await websocket.close(code=1008)
+                    return
                 if time.time() >= expiration_time:
                     await websocket.close(code=1008)
                     return
@@ -111,6 +178,11 @@ async def websocket_endpoint(
             if (
                 expiration_time - time.time() <= 0
             ):  # checking the expiry of token before messaging
+                await websocket.close(code=1008)
+                return
+            # checking if the user in the  room
+
+            if websocket not in room:
                 await websocket.close(code=1008)
                 return
             if not isinstance(data, dict):
@@ -124,10 +196,6 @@ async def websocket_endpoint(
                     {"type": "error", "message": "Expected a non-empty string"}
                 )
                 continue
-            room=manager.room.get(room_id,{})
-            if websocket not in room:
-                await websocket.close(code=1008)
-                return
             message_data = {
                 "type": "message",
                 "username": username,
@@ -152,17 +220,17 @@ async def websocket_endpoint(
 
     finally:
         if joined_room:
-            manager.disconnect(websocket, room_id)
+            if manager.disconnect(websocket, room_id):
 
-            message = {
-                "type": "leave",
-                "username": username,
-                "room": room_id,
-                "sent_at": datetime.now(timezone.utc).isoformat(),
-            }
+                message = {
+                    "type": "leave",
+                    "username": username,
+                    "room": room_id,
+                    "sent_at": datetime.now(timezone.utc).isoformat(),
+                }
 
-            if room_id in manager.room:
-                await manager.broadcast(message, room_id)
+                if room_id in manager.room:
+                    await manager.broadcast(message, room_id)
 
 
 def retrieve_user(user_id: int) -> str | None:
