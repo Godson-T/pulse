@@ -13,4 +13,3 @@ __pycache__/
 
 # Environment secrets
 .env
-requirements.txt
