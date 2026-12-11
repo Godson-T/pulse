@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta
+      name="theme-color"
+      content="#f5f3ec"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#141c1b"
+      media="(prefers-color-scheme: dark)"
+    />
+    <title>Pulse</title>
+    <link rel="stylesheet" href="/static/css/style.css" />
+    <!-- main.js imports these; preloading fetches them in parallel instead of after it. -->
+    <link rel="modulepreload" href="/static/js/ui.js" />
+    <link rel="modulepreload" href="/static/js/auth.js" />
+    <link rel="modulepreload" href="/static/js/rooms.js" />
+    <link rel="modulepreload" href="/static/js/websocket.js" />
+    <script type="module" src="/static/js/main.js"></script>
+  </head>
+  <body>
+    <!-- The silhouette and six perforations from the Pulse v4 ticket symbol. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <path
+          id="ticket-body"
+          d="M230 230H770A110 110 0 0 1 880 340V415A60 60 0 0 0 880 535V610A110 110 0 0 1 770 720H380L230 860L250 720H230A110 110 0 0 1 120 610V535A60 60 0 0 0 120 415V340A110 110 0 0 1 230 230Z"
+        />
+        <g id="holes">
+          <circle cx="330" cy="300" r="17" />
+          <circle cx="330" cy="370" r="17" />
+          <circle cx="330" cy="440" r="17" />
+          <circle cx="330" cy="510" r="17" />
+          <circle cx="330" cy="580" r="17" />
+          <circle cx="330" cy="650" r="17" />
+        </g>
+        <mask
+          id="perforated"
+          maskUnits="userSpaceOnUse"
+          x="100"
+          y="210"
+          width="800"
+          height="670"
+        >
+          <rect x="100" y="210" width="800" height="670" fill="white" />
+          <use href="#holes" fill="black" />
+        </mask>
+      </defs>
+    </svg>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand" aria-label="Pulse">
+          <svg aria-hidden="true" viewBox="100 210 800 670">
+            <use
+              href="#ticket-body"
+              fill="currentColor"
+              mask="url(#perforated)"
+            />
+          </svg>
+          <span>pulse</span>
+        </div>
+        <span class="spacer"></span>
+        <span id="status" class="status" role="status">Disconnected</span>
+        <button id="sound" class="quiet" type="button" aria-pressed="true">
+          Sound on
+        </button>
+      </header>
+      <main id="lobby">
+        <section>
+          <h1 id="heading">Join the chat.</h1>
+          <p id="intro">Log in and choose your room.</p>
+          <form id="authForm" method="post">
+            <div id="credentials">
+              <div class="field">
+                <label for="username">Username</label>
+                <input
+                  id="username"
+                  name="username"
+                  autocomplete="username"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  required
+                />
+              </div>
+              <div class="field">
+                <label for="password">Password</label>
+                <div class="password">
+                  <input
+                    id="password"
+                    name="password"
+                    type="password"
+                    autocomplete="current-password"
+                    required
+                  />
+                  <button
+                    id="showPassword"
+                    class="quiet"
+                    type="button"
+                    aria-label="Show password"
+                  >
+                    Show
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div id="roomField" class="field">
+              <label for="roomName">Room name</label>
+              <input
+                id="roomName"
+                name="room"
+                placeholder="e.g. general"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                required
+              />
+            </div>
+            <p id="error" role="alert"></p>
+            <button id="submit" class="primary" type="submit">
+              <span id="submitText">Log in &amp; join</span>
+              <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12h15m-6-6 6 6-6 6" />
+              </svg>
+            </button>
+          </form>
+          <p class="switch-line">
+            <span id="switchPrompt">New to Pulse?</span>
+            <button id="switchMode" class="link" type="button">
+              Create account
+            </button>
+          </p>
+        </section>
+        <aside class="ticket" aria-labelledby="directoryTitle">
+          <div class="ticket-head">
+            <h2 id="directoryTitle">Room directory</h2>
+            <p>Choose where to join the conversation.</p>
+          </div>
+          <div id="rooms"></div>
+          <div class="ticket-foot">
+            <p id="directoryStatus" role="status">Loading rooms…</p>
+            <button id="retryRooms" class="link" type="button" hidden>
+              Try again
+            </button>
+            <p>Messages in these rooms aren't saved.</p>
+          </div>
+        </aside>
+      </main>
+      <main id="chat" hidden>
+        <div class="chat-head">
+          <h1 id="roomTitle"></h1>
+          <div class="actions">
+            <button id="leave" class="quiet" type="button">Leave room</button>
+            <button id="logout" class="link" type="button">Log out</button>
+          </div>
+        </div>
+        <p class="notice">Messages in this room aren't saved.</p>
+        <div id="banner" hidden>
+          <span id="bannerText" role="status"></span>
+          <button id="reconnect" class="link" type="button">Reconnect</button>
+        </div>
+        <div
+          id="log"
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          aria-label="Room conversation"
+        ></div>
+        <form id="composer">
+          <label for="draft">Message</label>
+          <div class="compose-row">
+            <textarea
+              id="draft"
+              rows="1"
+              placeholder="Write to the room…"
+              maxlength="2000"
+              disabled
+            ></textarea>
+            <button id="send" class="primary" type="submit" disabled>
+              Send
+            </button>
+          </div>
+        </form>
+      </main>
+    </div>
+    <section id="stage" aria-label="Joining room" hidden>
+      <svg id="loader" viewBox="100 210 800 670" aria-hidden="true">
+        <use href="#ticket-body" fill="currentColor" />
+        <circle cx="330" cy="300" r="17" style="--i: 0" />
+        <circle cx="330" cy="370" r="17" style="--i: 1" />
+        <circle cx="330" cy="440" r="17" style="--i: 2" />
+        <circle cx="330" cy="510" r="17" style="--i: 3" />
+        <circle cx="330" cy="580" r="17" style="--i: 4" />
+        <circle cx="330" cy="650" r="17" style="--i: 5" />
+      </svg>
+      <p id="stageText" tabindex="-1" role="status"></p>
+      <div id="stageActions" hidden>
+        <button id="retryJoin" class="primary" type="button">Try again</button>
+        <button id="back" class="quiet" type="button">Back to rooms</button>
+      </div>
+    </section>
+    <div id="flood" aria-hidden="true" hidden>
+      <span id="floodDisc"></span><span id="floodName"></span>
+    </div>
+  </body>
+</html>

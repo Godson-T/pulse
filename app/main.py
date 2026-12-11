@@ -9,8 +9,10 @@ from auth.jwt_utils import decode_token
 import jwt, logging, time, json, asyncio
 from models import User
 from collections import deque
+from fastapi.staticfiles import StaticFiles
 
 app = FastAPI()
+app.mount("/static",StaticFiles(directory='static'),name='static')
 app.include_router(auth_router)
 Base.metadata.create_all(bind=engine)
 logger = logging.getLogger(__name__)
@@ -114,7 +116,7 @@ manager = connectionManager()
 
 @app.get("/")
 def show_main():
-    return FileResponse("../index.html")
+    return FileResponse("templates/index.html")
 
 
 @app.get("/get_rooms")
