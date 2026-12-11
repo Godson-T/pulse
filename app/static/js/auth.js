@@ -50,17 +50,29 @@ export function restore(onExpire) {
 }
 
 async function authRequest(path, username, password) {
+  const controller = new AbortController();
   let response;
+  let data;
+  const myTimeOut=setTimeout(() => controller.abort(), 10000);
   try {
     response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password }),
+      signal: controller.signal,
+      
     });
-  } catch {
+    data = await response.json();
+  }catch (error) {
+    if (error.name === "AbortError") {
+        throw new Error("Request timed out. Try again.");
+    }
     throw new Error("Couldn’t reach Pulse. Check your connection.");
+  }finally{
+    clearTimeout(myTimeOut);
+
   }
-  const data = await response.json().catch(() => ({}));
+
   if (response.ok) return data;
   if (response.status === 401) throw new Error("Username or password is incorrect.");
   if (response.status === 409) throw new Error("That username is taken.");
