@@ -3,7 +3,6 @@ import { $ } from "./ui.js";
 
 let rooms = [];
 let roomRequest = 0;
-let roomTimer;
 
 export const hasRoom = name => rooms.includes(name);
 
@@ -38,13 +37,12 @@ function drawRooms(names) {
   selectRoom();
 }
 
-export function stopRoomPolling() {
-  clearTimeout(roomTimer);
+export function invalidateRoomRequest() {
   roomRequest++;
 }
 
 export async function loadRooms() {
-  stopRoomPolling();
+  invalidateRoomRequest();
   if (document.hidden || $("lobby").hidden || !$("stage").hidden) return;
   const request = roomRequest;
   try {
@@ -63,7 +61,5 @@ export async function loadRooms() {
     if (request !== roomRequest) return;
     $("directoryStatus").textContent = "Couldn’t refresh the room list.";
     $("retryRooms").hidden = false;
-  } finally {
-    if (request === roomRequest) roomTimer = setTimeout(loadRooms, 8000);
-  }
+  } 
 }

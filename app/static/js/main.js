@@ -1,7 +1,7 @@
 // App entry point: view flow and event wiring.
 import * as ui from "./ui.js";
 import * as auth from "./auth.js";
-import { hasRoom, selectRoom, loadRooms, stopRoomPolling } from "./rooms.js";
+import { hasRoom, selectRoom, loadRooms, invalidateRoomRequest } from "./rooms.js";
 import { openSocket, closeSocket, sendMessage } from "./websocket.js";
 
 const { $ } = ui;
@@ -91,7 +91,7 @@ function join(room, reconnecting = false) {
   const session = auth.getSession();
   // Check local token expiry before opening a fresh room socket.
   if (!session || session.expires <= Date.now()) return sessionExpired();
-  stopRoomPolling();
+  invalidateRoomRequest();
   disconnect();
   ui.clearStage();
   activeRoom = room;
@@ -206,7 +206,7 @@ $("switchMode").onclick = () => {
 $("roomName").oninput = selectRoom;
 $("retryRooms").onclick = loadRooms;
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopRoomPolling();
+  if (document.hidden) invalidateRoomRequest();
   else loadRooms();
 });
 $("leave").onclick = $("back").onclick = leaveRoom;
