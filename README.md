@@ -1,94 +1,112 @@
 
-# Pulse
+<p align="center">
+  <img src="app/static/images/pulse-symbol.svg" alt="Pulse" width="80" />
+</p>
 
-A backend-focused real-time messaging application built with FastAPI, WebSockets, PostgreSQL and SQLAlchemy.
+<h1 align="center">Pulse</h1>
 
-Pulse explores authenticated real-time communication, asynchronous connection management, database persistence and distributed systems through incremental development.
+<p align="center">
+  Real-time messaging and notification service
+</p>
 
-**Development status:** Phase 3 — Authentication and WebSocket reliability (in progress).
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB" alt="Python" />
+  <img src="https://img.shields.io/badge/FastAPI-009688" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/WebSockets-Real--time-555555" alt="WebSockets" />
+  <img src="https://img.shields.io/badge/Status-In%20Development-orange" alt="Status" />
+</p>
+
+## Overview
+
+Pulse is a backend-focused real-time messaging application built with FastAPI, WebSockets, PostgreSQL and SQLAlchemy.
+
+The project explores authenticated communication, asynchronous connection management, message delivery, failure handling and distributed system architecture through incremental development.
+
+**Current status:** Phase 3 — Authentication and Reliability, release candidate in progress.
 
 ## Features
 
-- Real-time bidirectional communication using WebSockets.
-- Room-based messaging and message isolation.
-- Four predefined rooms: General, Tech, Projects and Random.
-- Permanent in-memory rooms that remain available when empty.
+### Real-time Communication
+
+- Bidirectional WebSocket communication.
+- Room-based messaging and isolation.
+- Four predefined rooms: General, Random, Tech and Projects.
+- Structured JSON message, join, leave and error events.
+- Server-generated timestamps and verified usernames.
+
+### Authentication and Security
+
 - PostgreSQL-backed user registration and login.
-- Argon2id password hashing and verification.
+- Argon2id password hashing.
 - JWT-based authentication.
 - First-message WebSocket authentication.
-- Five-second WebSocket authentication timeout.
+- Five-second server-side authentication timeout.
 - Database-backed user identity verification.
-- Server-verified usernames.
-- Structured JSON chat, join, leave and error events.
-- JWT expiration and room membership validation.
+- Room membership and incoming message validation.
+- POST form submission fallback to prevent credentials appearing in URLs.
+
+### Reliability
+
+- Asynchronous connection management.
 - Non-blocking database lookups using worker threads.
-- WebSocket send timeouts and exception handling.
-- Queue-based broadcasting using FIFO event processing.
-- Automatic removal of failed connections.
+- WebSocket send timeouts.
+- Iterative broadcasting using local FIFO queues.
+- Failed connection cleanup.
 - Duplicate leave notification prevention.
-- Automated unit testing using pytest.
+- Ten-second authentication HTTP request timeout.
+- Stale HTTP response and WebSocket event protection.
+- Manual connection recovery.
+
+### Frontend
+
+- Responsive HTML, CSS and vanilla JavaScript.
+- Modular JavaScript architecture.
+- Tab-scoped JWT session storage.
+- Event-driven room directory fetching.
+- Loading indicators and room transitions.
+- Connection status and sound controls.
+- Automatic WebSocket protocol selection for HTTP and HTTPS.
 
 ## Tech Stack
 
 | Technology | Purpose |
 |---|---|
 | Python | Backend development |
-| FastAPI | REST API and WebSocket framework |
-| WebSockets | Real-time communication |
+| FastAPI | HTTP APIs and WebSockets |
 | PostgreSQL | Relational database |
-| SQLAlchemy | ORM and transaction management |
+| SQLAlchemy | Object-relational mapping |
 | Pydantic | Request validation |
+| PyJWT | JWT authentication |
 | Argon2id | Password hashing |
-| PyJWT | JWT generation and verification |
 | asyncio | Asynchronous operations |
-| collections.deque | FIFO event processing |
+| JavaScript | Browser application logic |
+| HTML and CSS | User interface |
 | pytest | Automated testing |
-| JavaScript | Client-side communication |
-| HTML | Browser interface |
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    C[Browser Client] -->|Register / Login| API[FastAPI REST API]
+    C[Browser Client] -->|HTTP| API[FastAPI]
     API --> AUTH[Authentication Service]
     AUTH --> DB[(PostgreSQL)]
-    AUTH -->|JWT Access Token| C
+    AUTH -->|JWT| C
 
-    C -->|WebSocket Connection| WS[WebSocket Endpoint]
-    WS --> R{Valid Room?}
-    R -->|No| DENY[Reject Connection]
-    R -->|Yes| V[JWT Authentication]
+    C -->|WebSocket and JWT| WS[WebSocket Endpoint]
+    WS --> V[Token and Identity Verification]
     V --> DB
     V --> M[Connection Manager]
 
     M --> G[General]
+    M --> R[Random]
     M --> T[Tech]
     M --> P[Projects]
-    M --> X[Random]
 ```
 
-## Authentication Workflow
+### Connection Management
 
-1. The user registers through the authentication API.
-2. The password is hashed using Argon2id.
-3. User information is stored in PostgreSQL.
-4. The user logs in and receives a JWT access token.
-5. The client establishes a WebSocket connection to a valid room.
-6. The JWT is transmitted as the first WebSocket message.
-7. The server validates the token and verifies the user's existence.
-8. The authenticated connection is registered in the room.
-9. A structured join event is broadcast to room members.
-10. The user can send and receive messages.
-
-Unauthenticated connections cannot join chat rooms.
-
-The server retrieves usernames from the database instead of trusting client-supplied identities.
-
-## Connection Management
-
-Active WebSocket connections are maintained using nested Python dictionaries.
+Active connections are maintained using nested dictionaries.
 
 ```python
 rooms = {
@@ -96,83 +114,39 @@ rooms = {
         websocket_1: "alex",
         websocket_2: "john"
     },
+    "random": {},
     "tech": {},
-    "projects": {},
-    "random": {}
+    "projects": {}
 }
 ```
 
-Each room maintains its own connections.
+Each WebSocket connection currently belongs to one room.
 
-Unlike the initial dynamic-room architecture, the current implementation uses four fixed rooms.
+The connection manager handles message broadcasting, room isolation, failed connections and disconnection cleanup.
 
-Users cannot create arbitrary rooms, and empty rooms are not deleted.
+Broadcast events use a local FIFO queue to avoid recursive broadcasting when failed connections generate additional leave events.
 
-### Disconnection Management
+## Frontend Architecture
 
-The `disconnect()` method returns:
+| Module | Responsibility |
+|---|---|
+| main.js | Application state and event handling |
+| auth.js | Authentication, session storage and HTTP timeouts |
+| rooms.js | Room directory and local validation |
+| websocket.js | WebSocket lifecycle and communication |
+| ui.js | DOM rendering, transitions and sound |
 
-- `True` when a connection is successfully removed.
-- `False` when the connection is already absent or the room is invalid.
+The backend remains the single source of truth for available rooms.
 
-This allows the application to distinguish successful removal from repeated cleanup attempts and prevents duplicate leave notifications for the same connection.
+Room information is fetched when needed and stored in JavaScript memory. Periodic polling has been removed to reduce unnecessary HTTP requests.
 
-Removing a connection from the dictionary does not automatically close its network connection.
-
-## Queue-Based Broadcasting
-
-Pulse uses `collections.deque` to process broadcast events iteratively without recursive broadcasting.
-
-Every invocation of `broadcast()` initializes a local FIFO queue containing the original event.
-
-```mermaid
-flowchart TD
-    A[Incoming Event] --> B[Initialize Queue]
-    B --> C{Queue Empty?}
-    C -->|Yes| Z[Finish]
-    C -->|No| D[Pop Next Event]
-    D --> E[Send to Room Connections]
-    E --> F{Send Successful?}
-
-    F -->|Yes| G[Continue to Next Connection]
-    F -->|No| H[Retrieve Failed Username]
-    H --> I[Remove Connection]
-    I --> J{Removal Successful?}
-    J -->|Yes| K[Append Leave Event]
-    J -->|No| G
-    K --> G
-    G --> L{More Connections?}
-    L -->|Yes| E
-    L -->|No| C
-```
-
-When a connection fails:
-
-1. The exception is caught.
-2. The failed connection's username is retrieved.
-3. The connection is removed from the room.
-4. A leave event is appended to the queue if removal succeeds.
-5. Broadcasting continues to the remaining connections.
-6. Pending leave events are processed after the current event.
-
-The current implementation handles:
-
-- `WebSocketDisconnect`
-- `asyncio.TimeoutError`
-- `RuntimeError`
-- `OSError`
-
-Send timeouts trigger a best-effort attempt to close the failed WebSocket.
-
-The queue avoids recursive broadcasting, but does not yet guarantee consistent ordering across concurrent broadcast calls.
-
-Broadcast failure handling is implemented but still requires asynchronous testing.
+Authentication requests use AbortController to cancel requests that exceed ten seconds, including response-body reading.
 
 ## Getting Started
 
 ### Prerequisites
 
-- Python 3.10+
+- Python 3.10 or later
 - PostgreSQL
 - Git
 
@@ -203,27 +177,17 @@ source .venv/bin/activate
 
 ### 3. Install dependencies
 
-If the requirements file is available:
-
 ```bash
-pip install -r requirements.txt
-```
-
-Otherwise:
-
-```bash
-pip install fastapi "uvicorn[standard]" sqlalchemy psycopg2-binary python-dotenv "pwdlib[argon2]" PyJWT pytest
+python -m pip install -r requirements.txt
 ```
 
 ### 4. Configure PostgreSQL
 
-Create a PostgreSQL database named `pulse_db` and a dedicated application role named `pulse_user`.
-
-Configure the necessary database permissions.
+Create a PostgreSQL database named `pulse_db` and a dedicated application role with the necessary database permissions.
 
 ### 5. Configure environment variables
 
-Create a `.env` file in the location loaded by the backend configuration.
+Use `.env.example` as a reference and create a `.env` file in the location expected by the application.
 
 ```env
 DATABASE_URL=postgresql://pulse_user:YOUR_PASSWORD@localhost:5432/pulse_db
@@ -238,11 +202,9 @@ Generate a secure JWT secret:
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Never commit credentials or secret keys to version control.
+Never commit credentials or secret keys.
 
-### 6. Run the application
-
-From the repository root:
+### 6. Start the application
 
 ```bash
 cd app
@@ -259,313 +221,220 @@ python -m uvicorn main:app --reload
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/` | Serve the browser interface |
-| GET | `/get_rooms` | Retrieve all four fixed rooms |
-| POST | `/auth/register` | Register a new user |
-| POST | `/auth/login` | Authenticate and issue a JWT |
-| WebSocket | `/ws/{room_id}` | Establish a room connection |
+| GET | `/` | Browser interface |
+| GET | `/get_rooms` | Retrieve available rooms |
+| POST | `/auth/register` | Register a user |
+| POST | `/auth/login` | Authenticate and issue JWT |
+| WebSocket | `/ws/{room_id}` | Connect to a room |
 
-### Registration and Login
-
-Example request body:
+### Authentication Request
 
 ```json
 {
-    "username": "alex",
-    "password": "example_password"
+  "username": "alex",
+  "password": "example_password"
 }
 ```
 
-Use Swagger UI to inspect the current authentication request and response schemas.
+## WebSocket Protocol
 
-### Available Rooms
+The first message sent after establishing a WebSocket connection must contain the raw JWT access token.
 
-```json
-[
-    "general",
-    "random",
-    "tech",
-    "projects"
-]
-```
-
-Invalid room IDs are rejected before WebSocket acceptance.
-
-## WebSocket Usage
-
-Log in through the authentication API and obtain a JWT access token.
-
-Open the browser developer console:
-
-```javascript
-const ws = new WebSocket(
-    "ws://localhost:8000/ws/general"
-);
-
-ws.onopen = () => {
-    ws.send("YOUR_ACCESS_TOKEN");
-};
-
-ws.onmessage = (event) => {
-    console.log(JSON.parse(event.data));
-};
-
-ws.onclose = (event) => {
-    console.log("Connection closed:", event.code);
-};
-```
-
-After observing the authenticated join event, send a JSON message:
-
-```javascript
-ws.send(JSON.stringify({
-    message: "Hello Pulse"
-}));
-```
-
-The first WebSocket message must contain the raw JWT.
-
-Subsequent chat messages must contain a valid JSON object with a non-empty message string.
-
-The `onopen` event confirms connection establishment, not successful authentication.
-
-## WebSocket Event Protocol
-
-### Chat Message
+After authentication, the client sends messages as JSON.
 
 ```json
 {
-    "type": "message",
-    "username": "alex",
-    "room": "general",
-    "message": "Hello Pulse",
-    "sent_at": "2026-12-07T10:00:00+00:00"
+  "message": "Hello Pulse!"
 }
 ```
 
-### Join Event
+Example server response:
 
 ```json
 {
-    "type": "join",
-    "username": "alex",
-    "room": "general",
-    "sent_at": "2026-12-07T10:00:00+00:00"
+  "type": "message",
+  "username": "alex",
+  "room": "general",
+  "message": "Hello Pulse!",
+  "sent_at": "2026-12-11T10:00:00+00:00"
 }
 ```
 
-### Leave Event
+### Supported Events
 
-```json
-{
-    "type": "leave",
-    "username": "alex",
-    "room": "general",
-    "sent_at": "2026-12-07T10:05:00+00:00"
-}
-```
-
-### Error Event
-
-```json
-{
-    "type": "error",
-    "message": "Expected a non-empty string"
-}
-```
-
-| Event Type | Purpose |
+| Event | Description |
 |---|---|
-| `message` | Display a chat message |
-| `join` | Notify clients of a new connection |
-| `leave` | Notify clients of a removed connection |
-| `error` | Report invalid input |
+| message | Chat message |
+| join | Connection joined a room |
+| leave | Connection left a room |
+| error | Invalid operation or input |
 
-Join and leave events currently represent individual connections. Deduplicated user presence across multiple browser tabs is planned.
-
-## Security
-
-The current authentication implementation includes:
-
-- Argon2id password hashing.
-- Environment-based secret management.
-- JWT signature and expiration verification.
-- Database-backed identity verification.
-- WebSocket authentication timeout.
-- Server-verified usernames.
-- Room membership validation.
-- Invalid room rejection.
-- Incoming JSON and message validation.
-
-Server-side username format validation and additional security regression tests are planned.
-
-Production deployments should use HTTPS and secure WebSocket connections (`wss://`).
-
-## Database Management
-
-Pulse uses PostgreSQL and SQLAlchemy for user management.
-
-Database sessions are created for individual operations and closed after use.
-
-WebSocket user lookups execute in worker threads using `asyncio.to_thread()` to avoid blocking the asynchronous event loop.
-
-Room membership is currently maintained in memory. Persistent rooms and message history will be implemented in Phase 4.
+The server determines the sender's identity instead of trusting client-supplied usernames.
 
 ## Testing
 
-Pulse uses pytest for automated testing.
-
-### Run Tests
-
-From the `app/` directory:
+Run the automated tests from the `app/` directory.
 
 ```bash
-python -m pytest test/ -v
+python -m pytest tests/ -v
 ```
 
-### Latest Test Results
+### Latest Recorded Results
 
-**December 7, 2026**
+December 10, 2026:
 
 ```text
-5 passed in 1.61s
+22 passed in 8.46s
 ```
 
-| Test | Status |
+| Test Category | Cases |
+|---|---:|
+| Connection manager unit tests | 10 |
+| WebSocket integration tests | 12 |
+| Total | 22 |
+
+Coverage includes:
+
+- Room initialization and isolation.
+- Connection cleanup.
+- Broadcast failure handling.
+- WebSocket send timeouts.
+- Invalid and expired authentication tokens.
+- Verified sender identities.
+- Multi-client messaging.
+- Malformed JSON and invalid input.
+
+Integration tests currently use mocked user lookups and simulated connections. Full database integration and production load testing remain pending.
+
+### Manual Browser Testing
+
+- Static asset loading.
+- Login and room joining.
+- Credential exposure prevention with JavaScript disabled.
+- Authentication timeout using fault injection.
+- Room directory failure and retry.
+- Removal of periodic room polling.
+
+Final regression testing is required before the Phase 3 release.
+
+## Engineering Decisions
+
+| Decision | Reason |
 |---|---|
-| Fixed room initialization | Passed |
-| Initially empty rooms | Passed |
-| Invalid room disconnection | Passed |
-| Successful disconnection | Passed |
-| Repeated disconnection | Passed |
-| Disconnection isolation between rooms | Passed |
-| Broadcast failure isolation | Pending |
-| Timeout handling | Pending |
-| Duplicate leave notification prevention | Pending |
-| JWT and WebSocket integration | Pending |
-| Live member list verification | Pending |
-
-Five test functions currently cover six basic behavioural scenarios.
-
-Dummy Python objects are used to test dictionary-based connection management without requiring actual WebSocket connections.
-
-Asynchronous broadcasting tests will use simulated WebSocket connections with `AsyncMock`.
-
-The current tests import `main.py`, which initializes the database. Database-independent unit testing is a future improvement.
+| PostgreSQL | Relational data integrity and transaction support |
+| WebSockets | Bidirectional real-time communication |
+| Argon2id | Secure password hashing |
+| JWT | Token-based authentication |
+| Event-driven room fetching | Avoid unnecessary periodic requests |
+| Request timeouts | Prevent indefinitely pending authentication operations |
+| Local FIFO broadcast queue | Avoid recursive failure broadcasting |
 
 ## Current Limitations
 
-- Room membership is maintained in server memory.
 - Message history is not persisted.
-- Messaging is limited to a single server process.
-- Concurrent broadcasts can interleave.
-- Slow connections can delay other recipients during sequential broadcasting.
-- RuntimeError and OSError remove failed connections without explicitly attempting network closure.
+- One room per WebSocket connection.
+- Single-process connection management.
+- Concurrent broadcasts may interleave.
+- Slow clients may delay sequential broadcasting.
 - Idle connections may continue receiving messages after JWT expiration.
-- Deduplicated live member lists are pending.
-- Browser registration and login integration is pending.
-- Comprehensive asynchronous and integration testing is pending.
-- Production deployment is pending.
+- Authentication acknowledgement relies on matching join events.
+- Automatic reconnection and reliable message retry are not yet implemented.
+- Unique user presence across browser tabs is pending.
+- Production security hardening and load testing remain pending.
+
+Production deployment must use HTTPS and secure WebSocket connections (WSS).
 
 ## Roadmap
 
 ### Phase 1 — Basic WebSocket Communication
 
 - [x] Establish WebSocket connections.
-- [x] Support multiple connected clients.
-- [x] Implement connection management.
-- [x] Handle client disconnections.
+- [x] Support multiple clients.
+- [x] Handle disconnections.
 
 ### Phase 2 — Room-Based Messaging
 
-- [x] Implement room-based connection management.
-- [x] Implement room-specific broadcasting.
-- [x] Implement room listing.
-- [x] Support initial dynamic room management.
+- [x] Room-specific broadcasting.
+- [x] Room isolation.
+- [x] Room directory.
+- [x] Failed connection cleanup.
 
-### Phase 2.5 — Code Cleanup
+### Phase 3 — Authentication and Reliability
 
-- [x] Improve dead connection handling.
-- [x] Refactor URL structure.
-- [x] Improve naming and code organization.
+- [x] PostgreSQL user management.
+- [x] Registration and login.
+- [x] Argon2id password hashing.
+- [x] JWT-authenticated WebSockets.
+- [x] Server-verified usernames.
+- [x] Structured event protocol.
+- [x] Broadcast timeout handling.
+- [x] Automated backend tests.
+- [x] Modular frontend integration.
+- [x] Authentication HTTP timeout.
+- [x] Secure form submission fallback.
+- [x] Event-driven room fetching.
+- [x] Final regression testing.
+- [ ] Release v0.3-auth.
 
-### Phase 3 — Authentication and Reliability (In Progress)
+### Phase 3.5 — Multi-Room Architecture
 
-- [x] Configure PostgreSQL and database role.
-- [x] Configure environment variables.
-- [x] Verify database connectivity.
-- [x] Implement the User model.
-- [x] Implement registration and login with JWT.
-- [x] Implement JWT-authenticated WebSocket connections.
-- [x] Implement server-verified usernames.
-- [x] Implement structured JSON messages.
-- [x] Replace dynamic rooms with four fixed rooms.
-- [x] Reject invalid room connections.
-- [x] Implement membership validation.
-- [x] Implement WebSocket send timeouts.
-- [x] Handle broadcasting exceptions.
-- [x] Implement queue-based broadcasting.
-- [x] Implement duplicate leave notification prevention.
-- [x] Implement basic connection manager unit tests.
-- [ ] Test asynchronous broadcasting.
-- [ ] Test failed connection removal and leave notifications.
-- [ ] Implement server-verified live member lists.
-- [ ] Deduplicate users connected through multiple tabs.
-- [ ] Implement frontend registration and login.
-- [ ] Complete frontend JWT and WebSocket integration.
-- [ ] Verify username validation.
-- [ ] Complete authentication integration tests.
-- [ ] Release `v0.3-auth`.
+- [ ] Single authenticated WebSocket per browser tab.
+- [ ] Multiple room subscriptions.
+- [ ] Explicit authentication acknowledgement.
+- [ ] Joined-room sidebar.
+- [ ] Unique online user tracking.
+- [ ] Room member lists.
+- [ ] Improved offline feedback.
+- [ ] Automatic reconnection.
+- [ ] Restore subscriptions after reconnecting.
+- [ ] Preserve unsent messages.
+- [ ] Subscription and presence tests.
 
-### Phase 4 — Database Persistence
+### Phase 4 — Message Persistence
 
-- [ ] Implement Room and Message models.
-- [ ] Seed four permanent rooms.
-- [ ] Implement database transactions.
+- [ ] Room and Message database models.
+- [ ] Database migrations.
+- [ ] Transaction-based message persistence.
 - [ ] Persist messages before broadcasting.
-- [ ] Load the latest 50 messages when joining a room.
-- [ ] Retrieve rooms from PostgreSQL.
-- [ ] Complete persistence tests.
-- [ ] Release `v0.4-persistence`.
+- [ ] Retrieve recent message history.
+- [ ] Unique client message IDs.
+- [ ] Server delivery acknowledgements.
+- [ ] Database integration tests.
+
+### Phase 4.1 — Reliable Message Delivery
+
+- [ ] Pending outgoing message queue.
+- [ ] Automatic retry after reconnection.
+- [ ] Persistent duplicate prevention.
+- [ ] Lost acknowledgement recovery.
 
 ### Phase 5 — Notifications
 
-- [ ] Track the last-read position per user and room.
-- [ ] Calculate unread message counts.
-- [ ] Retrieve missed messages.
-- [ ] Implement unread message badges.
-- [ ] Implement optional live notification updates.
-- [ ] Complete notification tests.
+- [ ] Per-user room read state.
+- [ ] Unread message counts.
+- [ ] Missed message retrieval.
+- [ ] Unread message badges.
+- [ ] Live notification events.
 
-### Phase 6 — Scalability
+### Phase 6 — Distributed Communication
 
-- [ ] Integrate Redis Pub/Sub.
-- [ ] Synchronize communication across server instances.
-- [ ] Improve broadcast ordering.
-- [ ] Test multi-instance messaging.
+- [ ] Redis Pub/Sub.
+- [ ] Multi-instance messaging.
+- [ ] Improved broadcast ordering.
+- [ ] Scalability and load testing.
 
-### Phase 7 — Testing and Deployment
+### Phase 7 — Production Engineering
 
-- [ ] Expand automated test coverage.
-- [ ] Configure GitHub Actions.
-- [ ] Create Dockerfile.
-- [ ] Configure Docker Compose.
-- [ ] Improve architecture documentation.
-- [ ] Deploy the application.
-
-### Phase 8 — Private Messaging and Administration
-
-- [ ] Implement private messaging requests.
-- [ ] Implement direct conversations.
-- [ ] Implement optional role-based access control.
-- [ ] Implement optional audit logging.
+- [ ] Docker and Docker Compose.
+- [ ] CI/CD with GitHub Actions.
+- [ ] Structured logging and monitoring.
+- [ ] Security hardening.
+- [ ] Production deployment.
 
 ## Project Status
 
-**Current phase:** Phase 3 — Authentication and Reliability
+Pulse is under active development.
 
-**Latest milestone:** Fixed-room architecture, queue-based broadcasting, disconnection management and basic automated testing.
+The initial MVP aims to provide authenticated multi-room communication, persistent message history and unread notifications.
 
-**Next milestone:** Asynchronous broadcasting tests and server-verified live member lists.
-
-Pulse is under active development as a backend engineering learning and portfolio project. It is not yet intended for production use.
+The application is not yet intended for production use.

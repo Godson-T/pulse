@@ -112,16 +112,17 @@ button:disabled {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   color: var(--accent);
-  font: 700 1.85rem/1 var(--sans);
-  letter-spacing: -0.08em;
+ font: 600 2rem/1 "Newsreader", Georgia, serif;
+ letter-spacing: -0.04em;
 }
 
 .brand svg {
   display: block;
-  width: 34px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
+  transform: translateY(6px);
 }
 
 .spacer {
