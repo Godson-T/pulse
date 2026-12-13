@@ -179,3 +179,85 @@ async def test_broadcast_timeout_handling():
     assert set(manager.room["general"]) == {websocket1, websocket3}
 async def slow_send(message):
     await asyncio.sleep(3)
+
+def test_connect_valid_room():
+    
+    # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    #assert
+    assert manager.connect(websocket1,'general','jack') is True
+    assert manager.room['general'][websocket1]=='jack'
+    
+def test_connect_invalid_room():
+    # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    
+    assert manager.connect(websocket1,'football','jack') is False
+    assert 'football' not in manager.room
+    
+def test_duplicate_connection():
+     # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    
+    assert manager.connect(websocket1,'general','jack') is True
+    assert manager.connect(websocket1,'general','jack') is False
+    assert len(manager.room['general'])==1
+    
+def test_connect_multiple_rooms():
+     # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    assert manager.connect(websocket1,'general','jack') is True
+    assert manager.connect(websocket1,'tech','jack') is True
+    assert manager.connect(websocket1,'projects','jack') is True
+    
+    assert websocket1 in manager.room['general'] 
+    assert websocket1 in manager.room['tech']
+    assert websocket1 in manager.room['projects']
+    
+    
+def test_disconnect_all():
+    
+     # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    #act
+    manager.connect(websocket1,'general','jack')
+    manager.connect(websocket1,'tech','jack')
+    manager.connect(websocket1,'projects','jack')
+    
+    #assert
+    removed=manager.disconnect_all(websocket1)
+    
+    assert set(removed)=={'general',"tech","projects"}
+    for room in manager.room.values():
+        assert websocket1 not in room
+def test_disconnect_all_isolation():
+    manager = connectionManager()
+    websocket1 = object()
+    websocket2 = object()
+    
+    
+    manager.connect(websocket1, "general", "jack")
+    manager.connect(websocket1, "tech", "jack")
+    manager.connect(websocket2, "general", "rose")
+    
+    manager.disconnect_all(websocket1)
+    
+    assert websocket1 not in manager.room['general']
+    assert websocket1 not in manager.room['tech']
+    assert websocket2 in manager.room['general']
+        
+    
+def test_repeated_disconnect_all():
+    #arrange
+    manager = connectionManager()
+    websocket = object()
+    #act
+    manager.connect(websocket, "general", "jack")
+    #assert
+    assert manager.disconnect_all(websocket) == ["general"]
+    assert manager.disconnect_all(websocket) == []

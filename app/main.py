@@ -27,13 +27,14 @@ class connectionManager:
             "projects": {},
         }
 
-    async def connect(self, websocket: WebSocket, room_id: str, username: str):
-
-        if room_id in self.room:
-            self.room[room_id][websocket] = username
-        else:
+    def connect(self, websocket: WebSocket, room_id: str, username: str):
+        if room_id not in self.room:
             return False
-
+        if websocket in self.room[room_id]:
+            return False
+        self.room[room_id][websocket] = username
+        return True
+    
     def disconnect(self, websocket: WebSocket, room_id: str) -> bool:
         room = self.room.get(room_id, {})
 
@@ -42,7 +43,13 @@ class connectionManager:
             return True
         # return false if room didn't exist ,to remove duplicate removal
         return False
-
+    def disconnect_all(self,websocket: WebSocket)-> list[str]:
+        exit_room=[]
+        for room in self.room.keys():
+            if self.disconnect(websocket, room):
+                exit_room.append(room)
+        return exit_room
+    
     async def broadcast(self, message: dict, room_id: str):
         queue = deque([message])
 
@@ -151,7 +158,7 @@ async def websocket_endpoint(
             await websocket.close(code=1008)
             return
 
-        await manager.connect(websocket, room_id, username)
+        manager.connect(websocket, room_id, username)
         joined_room = True
         message = {
             "type": "join",
