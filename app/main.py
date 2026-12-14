@@ -50,74 +50,59 @@ class connectionManager:
                 exit_room.append(room)
         return exit_room
     
+    
     async def broadcast(self, message: dict, room_id: str):
-        queue = deque([message])
+        queue = deque([(room_id, message)])
 
         while queue:
-            message = queue.popleft()
+            room_id, message = queue.popleft()
+
             for connection in list(self.room.get(room_id, {})):
+                username = self.room[room_id].get(connection)
+
+                if connection not in self.room[room_id]:
+                    continue
+
                 try:
-                    await asyncio.wait_for(connection.send_json(message), timeout=2)
-                except WebSocketDisconnect as e:
-                    username = self.room[room_id].get(connection)
+                    await asyncio.wait_for(
+                        connection.send_json(message), timeout=2
+                    )
 
-                    if self.disconnect(connection, room_id):
+                except (
+                    WebSocketDisconnect,
+                    asyncio.TimeoutError,
+                    RuntimeError,
+                    OSError,
+                ) as e:
+
+                    logger.warning(
+                        f"Send failed in {room_id}: {type(e).__name__}: {e}"
+                    )
+
+                    removed_rooms = self.disconnect_all(connection)
+
+                    for room in removed_rooms:
                         leave_message = {
                             "type": "leave",
                             "username": username,
-                            "room": room_id,
-                            "sent_at": datetime.now(timezone.utc).isoformat(),
-                        }
-                        queue.append(leave_message)
-
-                    logger.warning(f"Send failed in {room_id}: {type(e).__name__}: {e}")
-
-                except asyncio.TimeoutError as e:
-                    logger.warning(f"Send failed in {room_id}: {type(e).__name__}: {e}")
-
-                    username = self.room[room_id].get(connection)
-
-                    if self.disconnect(connection, room_id):
-                        leave_message = {
-                            "type": "leave",
-                            "username": username,
-                            "room": room_id,
+                            "room": room,
                             "sent_at": datetime.now(timezone.utc).isoformat(),
                         }
 
-                        queue.append(leave_message)
+                        queue.append((room, leave_message))
 
+                    if isinstance(e, asyncio.TimeoutError) and removed_rooms:
                         try:
-                            await asyncio.wait_for(connection.close(), timeout=2)
-
+                            await asyncio.wait_for(
+                                connection.close(), timeout=2
+                            )
                         except (
                             asyncio.TimeoutError,
                             WebSocketDisconnect,
                             RuntimeError,
                             OSError,
-                        ) as e:
-                            logger.warning(
-                                f"Close failed in {room_id}: {type(e).__name__}: {e}"
-                            )
-                except (
-                    RuntimeError,
-                    OSError,
-                ) as e:
-                    username = self.room[room_id].get(connection)
-                    leave_message = {
-                        "type": "leave",
-                        "username": username,
-                        "room": room_id,
-                        "sent_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    if self.disconnect(connection, room_id):
-                        queue.append(leave_message)
-                        logger.warning(
-                            f"Send failed in {room_id}: {type(e).__name__}: {e}"
-                        )
-                        # log to to  the server the closing this  connection is failed
-
-
+                        ) as close_error:
+                            logger.warning(f"Close failed: {close_error}")
 manager = connectionManager()
 
 
