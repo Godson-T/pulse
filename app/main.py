@@ -12,7 +12,7 @@ from collections import deque
 from fastapi.staticfiles import StaticFiles
 
 app = FastAPI()
-app.mount("/static",StaticFiles(directory='static'),name='static')
+app.mount("/static", StaticFiles(directory="static"), name="static")
 app.include_router(auth_router)
 Base.metadata.create_all(bind=engine)
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ class connectionManager:
             return False
         self.room[room_id][websocket] = username
         return True
-    
+
     def disconnect(self, websocket: WebSocket, room_id: str) -> bool:
         room = self.room.get(room_id, {})
 
@@ -43,14 +43,14 @@ class connectionManager:
             return True
         # return false if room didn't exist ,to remove duplicate removal
         return False
-    def disconnect_all(self,websocket: WebSocket)-> list[str]:
-        exit_room=[]
+
+    def disconnect_all(self, websocket: WebSocket) -> list[str]:
+        exit_room = []
         for room in self.room.keys():
             if self.disconnect(websocket, room):
                 exit_room.append(room)
         return exit_room
-    
-    
+
     async def broadcast(self, message: dict, room_id: str):
         queue = deque([(room_id, message)])
 
@@ -64,9 +64,7 @@ class connectionManager:
                     continue
 
                 try:
-                    await asyncio.wait_for(
-                        connection.send_json(message), timeout=2
-                    )
+                    await asyncio.wait_for(connection.send_json(message), timeout=2)
 
                 except (
                     WebSocketDisconnect,
@@ -75,9 +73,7 @@ class connectionManager:
                     OSError,
                 ) as e:
 
-                    logger.warning(
-                        f"Send failed in {room_id}: {type(e).__name__}: {e}"
-                    )
+                    logger.warning(f"Send failed in {room_id}: {type(e).__name__}: {e}")
 
                     removed_rooms = self.disconnect_all(connection)
 
@@ -93,9 +89,7 @@ class connectionManager:
 
                     if isinstance(e, asyncio.TimeoutError) and removed_rooms:
                         try:
-                            await asyncio.wait_for(
-                                connection.close(), timeout=2
-                            )
+                            await asyncio.wait_for(connection.close(), timeout=2)
                         except (
                             asyncio.TimeoutError,
                             WebSocketDisconnect,
@@ -103,6 +97,8 @@ class connectionManager:
                             OSError,
                         ) as close_error:
                             logger.warning(f"Close failed: {close_error}")
+
+
 manager = connectionManager()
 
 
@@ -232,3 +228,56 @@ def retrieve_user(user_id: int) -> str | None:
         existing_user = db.query(User).filter(User.id == user_id).first()
 
         return existing_user.username if existing_user else None
+
+
+@app.websocket("/ws")
+async def websocket_endpoint_v2(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        token = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
+        user_token = decode_token(token)
+        user_id = int(user_token["sub"])
+        expiration_time = user_token["exp"]
+        username = await asyncio.to_thread(
+            retrieve_user, user_id
+        )  # pass function(),argument
+        if not username:
+            await websocket.close(code=1008)
+            return
+        if time.time() >= expiration_time:
+            await websocket.close(code=1008)
+            return
+        await websocket.send_json({"type": "auth_ok", "username": username})
+
+        while True:
+            try:
+                remaining_time = expiration_time - time.time()
+                if remaining_time <= 0:
+                    await websocket.close(code=1008)
+                    return
+                data = await asyncio.wait_for(
+                    websocket.receive_json(), timeout=remaining_time
+                )
+                if time.time() >= expiration_time:
+                    await websocket.close(code=1008)
+                    return
+            except json.JSONDecodeError:
+                if remaining_time <= 0:
+                    await websocket.close(code=1008)
+                    return
+                await websocket.send_json({"type": "error", "message": "Invalid JSON"})
+                continue
+    except (
+        ValueError,
+        jwt.InvalidTokenError,
+        asyncio.TimeoutError,
+        KeyError,
+        TypeError,
+    ):
+        await websocket.close(code=1008)
+        return
+
+    except WebSocketDisconnect:
+        pass
+    finally:
+        manager.disconnect_all(websocket)
