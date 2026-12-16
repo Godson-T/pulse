@@ -119,3 +119,237 @@ def test_invalid_json_recovery(monkeypatch):
         data = websocket.receive_json()
         assert data["type"] == "error"
         assert data["message"] == "Invalid JSON"
+@pytest.fixture
+def subscription_client(monkeypatch):
+    monkeypatch.setattr(
+        "main.retrieve_user",
+        lambda user_id: {1: "jack", 2: "rose"}.get(user_id)
+    )
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def authenticate(websocket, user_id=1):
+    websocket.send_text(create_token(user_id))
+    data = websocket.receive_json()
+    assert data["type"] == "auth_ok"
+
+
+def join_room(websocket, room_id):
+    websocket.send_json({
+        "type": "join",
+        "room": room_id
+    })
+
+    data = websocket.receive_json()
+    assert data["type"] == "join"
+    assert data["room"] == room_id
+    return data
+
+
+def test_v2_successful_join(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+
+        data = join_room(ws, "general")
+
+        assert data["username"] == "jack"
+        assert len(manager.room["general"]) == 1
+        assert "jack" in manager.room["general"].values()
+        
+def test_v2_multi_room_join(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+
+        join_room(ws, "general")
+        join_room(ws, "tech")
+        join_room(ws, "projects")
+
+        assert len(manager.room["general"]) == 1
+        assert len(manager.room["tech"]) == 1
+        assert len(manager.room["projects"]) == 1
+
+        general = next(iter(manager.room["general"]))
+        tech = next(iter(manager.room["tech"]))
+        projects = next(iter(manager.room["projects"]))
+
+        assert general is tech is projects
+        
+def test_v2_duplicate_join(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+        join_room(ws, "general")
+
+        ws.send_json({
+            "type": "join",
+            "room": "general"
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "error"
+        assert data["message"] == "user is already joined"
+        assert len(manager.room["general"]) == 1
+        
+        
+        
+def test_v2_invalid_room(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+
+        ws.send_json({
+            "type": "join",
+            "room": "unknown"
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "error"
+        assert data["message"] == "Enter a valid room"
+        assert "unknown" not in manager.room
+
+        join_room(ws, "general")
+        
+
+def test_v2_unsupported_event(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+
+        ws.send_json({
+            "type": "delete",
+            "room": "general"
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "error"
+        assert data["message"] == "Unsupported event type"
+        assert len(manager.room["general"]) == 0
+
+        join_room(ws, "general")
+        
+def test_v2_invalid_json_object(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+
+        ws.send_json([1, 2, 3])
+
+        data = ws.receive_json()
+
+        assert data["type"] == "error"
+        assert data["message"] == "Expected a JSON object"
+
+        join_room(ws, "general")
+        
+def test_v2_successful_leave(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+        join_room(ws, "general")
+
+        ws.send_json({
+            "type": "leave",
+            "room": "general"
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "leave"
+        assert data["room"] == "general"
+        assert data["username"] == "jack"
+        assert len(manager.room["general"]) == 0
+
+        join_room(ws, "general")
+        
+        
+def test_v2_leave_without_membership(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+
+        ws.send_json({
+            "type": "leave",
+            "room": "general"
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "error"
+        assert data["message"] == "Not subscribed to this room"
+
+        join_room(ws, "general")
+        
+def test_v2_room_isolation(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+
+        join_room(ws, "general")
+        join_room(ws, "tech")
+        join_room(ws, "projects")
+
+        ws.send_json({
+            "type": "leave",
+            "room": "tech"
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "leave"
+        assert data["room"] == "tech"
+
+        assert len(manager.room["general"]) == 1
+        assert len(manager.room["tech"]) == 0
+        assert len(manager.room["projects"]) == 1
+        
+def test_v2_disconnect_cleanup(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+
+        join_room(ws, "general")
+        join_room(ws, "tech")
+        join_room(ws, "projects")
+
+        assert len(manager.room["general"]) == 1
+        assert len(manager.room["tech"]) == 1
+        assert len(manager.room["projects"]) == 1
+
+    for room in manager.room.values():
+        assert len(room) == 0
+        
+def test_v2_disconnect_notifications(subscription_client):
+    with subscription_client.websocket_connect("/ws") as rose:
+        authenticate(rose, 2)
+
+        join_room(rose, "general")
+        join_room(rose, "tech")
+
+        with subscription_client.websocket_connect("/ws") as jack:
+            authenticate(jack, 1)
+
+            join_room(jack, "general")
+            data = rose.receive_json()
+            assert data["type"] == "join"
+            assert data["username"] == "jack"
+            assert data["room"] == "general"
+
+            join_room(jack, "tech")
+            data = rose.receive_json()
+            assert data["type"] == "join"
+            assert data["username"] == "jack"
+            assert data["room"] == "tech"
+
+        received_rooms = set()
+
+        for _ in range(2):
+            data = rose.receive_json()
+
+            assert data["type"] == "leave"
+            assert data["username"] == "jack"
+
+            received_rooms.add(data["room"])
+
+        assert received_rooms == {"general", "tech"}
+
+        assert len(manager.room["general"]) == 1
+        assert len(manager.room["tech"]) == 1
+        
+        

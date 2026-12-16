@@ -261,8 +261,66 @@ async def websocket_endpoint_v2(websocket: WebSocket):
                 if time.time() >= expiration_time:
                     await websocket.close(code=1008)
                     return
+                if not isinstance(data,dict):
+                    await websocket.send_json({
+                        "type" :"error",
+                        'message':"Expected a JSON object"
+                    })
+                    continue
+                event_type = data.get("type")
+                room_id = data.get("room")
+                if not isinstance(room_id, str) or not room_id.strip():
+                    await websocket.send_json(
+                        {"type": "error", "message": "Expected a non-empty string"}
+                    )
+                    continue
+                if event_type not in ("join", "leave"):
+                    await websocket.send_json(
+                            {"type": "error", "message": "Unsupported event type"}
+                        )
+                    continue
+                if room_id not in manager.room:
+                    await websocket.send_json(
+                            {"type": "error", "message": "Enter a valid room"}
+                        )
+                    continue
+                if event_type == "join":
+                    joined=manager.connect(websocket, room_id, username)
+                    
+                    if not joined:
+                        await websocket.send_json({
+                            "type":"error","message":"user is already joined"
+                        })
+                        continue
+                    message = {
+                    "type": "join",
+                    "username": username,
+                    "room": room_id,
+                    "sent_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    await manager.broadcast(message,room_id)
+                elif event_type == "leave":
+                    removed = manager.disconnect(websocket, room_id)
+
+                    if not removed:
+                        await websocket.send_json({
+                            "type": "error",
+                            "message": "Not subscribed to this room"
+                        })
+                        continue
+                    
+                    message = {
+                        "type": "leave",
+                        "username": username,
+                        "room": room_id,
+                        "sent_at": datetime.now(timezone.utc).isoformat(),
+                    }
+
+                    await manager.broadcast(message, room_id)
+                    await websocket.send_json(message)
+
             except json.JSONDecodeError:
-                if remaining_time <= 0:
+                if time.time() >= expiration_time:
                     await websocket.close(code=1008)
                     return
                 await websocket.send_json({"type": "error", "message": "Invalid JSON"})
@@ -280,4 +338,12 @@ async def websocket_endpoint_v2(websocket: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
-        manager.disconnect_all(websocket)
+        rooms=manager.disconnect_all(websocket)
+        for room in rooms:
+            message = {
+                "type": "leave",
+                "username": username,
+                "room": room,
+                "sent_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await manager.broadcast(message, room)
