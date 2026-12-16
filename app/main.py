@@ -12,7 +12,7 @@ from collections import deque
 from fastapi.staticfiles import StaticFiles
 
 app = FastAPI()
-app.mount("/static",StaticFiles(directory='static'),name='static')
+app.mount("/static", StaticFiles(directory="static"), name="static")
 app.include_router(auth_router)
 Base.metadata.create_all(bind=engine)
 logger = logging.getLogger(__name__)
@@ -27,12 +27,13 @@ class connectionManager:
             "projects": {},
         }
 
-    async def connect(self, websocket: WebSocket, room_id: str, username: str):
-
-        if room_id in self.room:
-            self.room[room_id][websocket] = username
-        else:
+    def connect(self, websocket: WebSocket, room_id: str, username: str):
+        if room_id not in self.room:
             return False
+        if websocket in self.room[room_id]:
+            return False
+        self.room[room_id][websocket] = username
+        return True
 
     def disconnect(self, websocket: WebSocket, room_id: str) -> bool:
         room = self.room.get(room_id, {})
@@ -43,72 +44,59 @@ class connectionManager:
         # return false if room didn't exist ,to remove duplicate removal
         return False
 
+    def disconnect_all(self, websocket: WebSocket) -> list[str]:
+        exit_room = []
+        for room in self.room.keys():
+            if self.disconnect(websocket, room):
+                exit_room.append(room)
+        return exit_room
+
     async def broadcast(self, message: dict, room_id: str):
-        queue = deque([message])
+        queue = deque([(room_id, message)])
 
         while queue:
-            message = queue.popleft()
+            room_id, message = queue.popleft()
+
             for connection in list(self.room.get(room_id, {})):
+                username = self.room[room_id].get(connection)
+
+                if connection not in self.room[room_id]:
+                    continue
+
                 try:
                     await asyncio.wait_for(connection.send_json(message), timeout=2)
-                except WebSocketDisconnect as e:
-                    username = self.room[room_id].get(connection)
 
-                    if self.disconnect(connection, room_id):
-                        leave_message = {
-                            "type": "leave",
-                            "username": username,
-                            "room": room_id,
-                            "sent_at": datetime.now(timezone.utc).isoformat(),
-                        }
-                        queue.append(leave_message)
+                except (
+                    WebSocketDisconnect,
+                    asyncio.TimeoutError,
+                    RuntimeError,
+                    OSError,
+                ) as e:
 
                     logger.warning(f"Send failed in {room_id}: {type(e).__name__}: {e}")
 
-                except asyncio.TimeoutError as e:
-                    logger.warning(f"Send failed in {room_id}: {type(e).__name__}: {e}")
+                    removed_rooms = self.disconnect_all(connection)
 
-                    username = self.room[room_id].get(connection)
-
-                    if self.disconnect(connection, room_id):
+                    for room in removed_rooms:
                         leave_message = {
                             "type": "leave",
                             "username": username,
-                            "room": room_id,
+                            "room": room,
                             "sent_at": datetime.now(timezone.utc).isoformat(),
                         }
 
-                        queue.append(leave_message)
+                        queue.append((room, leave_message))
 
+                    if isinstance(e, asyncio.TimeoutError) and removed_rooms:
                         try:
                             await asyncio.wait_for(connection.close(), timeout=2)
-
                         except (
                             asyncio.TimeoutError,
                             WebSocketDisconnect,
                             RuntimeError,
                             OSError,
-                        ) as e:
-                            logger.warning(
-                                f"Close failed in {room_id}: {type(e).__name__}: {e}"
-                            )
-                except (
-                    RuntimeError,
-                    OSError,
-                ) as e:
-                    username = self.room[room_id].get(connection)
-                    leave_message = {
-                        "type": "leave",
-                        "username": username,
-                        "room": room_id,
-                        "sent_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    if self.disconnect(connection, room_id):
-                        queue.append(leave_message)
-                        logger.warning(
-                            f"Send failed in {room_id}: {type(e).__name__}: {e}"
-                        )
-                        # log to to  the server the closing this  connection is failed
+                        ) as close_error:
+                            logger.warning(f"Close failed: {close_error}")
 
 
 manager = connectionManager()
@@ -151,7 +139,7 @@ async def websocket_endpoint(
             await websocket.close(code=1008)
             return
 
-        await manager.connect(websocket, room_id, username)
+        manager.connect(websocket, room_id, username)
         joined_room = True
         message = {
             "type": "join",
@@ -240,3 +228,122 @@ def retrieve_user(user_id: int) -> str | None:
         existing_user = db.query(User).filter(User.id == user_id).first()
 
         return existing_user.username if existing_user else None
+
+
+@app.websocket("/ws")
+async def websocket_endpoint_v2(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        token = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
+        user_token = decode_token(token)
+        user_id = int(user_token["sub"])
+        expiration_time = user_token["exp"]
+        username = await asyncio.to_thread(
+            retrieve_user, user_id
+        )  # pass function(),argument
+        if not username:
+            await websocket.close(code=1008)
+            return
+        if time.time() >= expiration_time:
+            await websocket.close(code=1008)
+            return
+        await websocket.send_json({"type": "auth_ok", "username": username})
+
+        while True:
+            try:
+                remaining_time = expiration_time - time.time()
+                if remaining_time <= 0:
+                    await websocket.close(code=1008)
+                    return
+                data = await asyncio.wait_for(
+                    websocket.receive_json(), timeout=remaining_time
+                )
+                if time.time() >= expiration_time:
+                    await websocket.close(code=1008)
+                    return
+                if not isinstance(data,dict):
+                    await websocket.send_json({
+                        "type" :"error",
+                        'message':"Expected a JSON object"
+                    })
+                    continue
+                event_type = data.get("type")
+                room_id = data.get("room")
+                if not isinstance(room_id, str) or not room_id.strip():
+                    await websocket.send_json(
+                        {"type": "error", "message": "Expected a non-empty string"}
+                    )
+                    continue
+                if event_type not in ("join", "leave"):
+                    await websocket.send_json(
+                            {"type": "error", "message": "Unsupported event type"}
+                        )
+                    continue
+                if room_id not in manager.room:
+                    await websocket.send_json(
+                            {"type": "error", "message": "Enter a valid room"}
+                        )
+                    continue
+                if event_type == "join":
+                    joined=manager.connect(websocket, room_id, username)
+                    
+                    if not joined:
+                        await websocket.send_json({
+                            "type":"error","message":"user is already joined"
+                        })
+                        continue
+                    message = {
+                    "type": "join",
+                    "username": username,
+                    "room": room_id,
+                    "sent_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    await manager.broadcast(message,room_id)
+                elif event_type == "leave":
+                    removed = manager.disconnect(websocket, room_id)
+
+                    if not removed:
+                        await websocket.send_json({
+                            "type": "error",
+                            "message": "Not subscribed to this room"
+                        })
+                        continue
+                    
+                    message = {
+                        "type": "leave",
+                        "username": username,
+                        "room": room_id,
+                        "sent_at": datetime.now(timezone.utc).isoformat(),
+                    }
+
+                    await manager.broadcast(message, room_id)
+                    await websocket.send_json(message)
+
+            except json.JSONDecodeError:
+                if time.time() >= expiration_time:
+                    await websocket.close(code=1008)
+                    return
+                await websocket.send_json({"type": "error", "message": "Invalid JSON"})
+                continue
+    except (
+        ValueError,
+        jwt.InvalidTokenError,
+        asyncio.TimeoutError,
+        KeyError,
+        TypeError,
+    ):
+        await websocket.close(code=1008)
+        return
+
+    except WebSocketDisconnect:
+        pass
+    finally:
+        rooms=manager.disconnect_all(websocket)
+        for room in rooms:
+            message = {
+                "type": "leave",
+                "username": username,
+                "room": room,
+                "sent_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await manager.broadcast(message, room)
