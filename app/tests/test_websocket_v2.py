@@ -353,3 +353,158 @@ def test_v2_disconnect_notifications(subscription_client):
         assert len(manager.room["tech"]) == 1
         
         
+def test_v2_successful_message(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+        join_room(ws, "general")
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "message": "Hello Pulse!"
+        })
+        data=ws.receive_json()
+        assert data['type']=='message'
+        assert data["username"] == "jack"
+        assert data["message"] == "Hello Pulse!"
+        assert data["room"] == "general"
+        
+def test_v2_message_without_join(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "message": "Hello Pulse!"
+        })
+        data=ws.receive_json()
+        assert data['type']=='error'
+        assert data["message"] =="Not subscribed to this room"
+        join_room(ws, "general")
+        
+def test_v2_message_after_leave(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+        join_room(ws, "general")
+
+        ws.send_json({
+            "type": "leave",
+            "room": "general"
+        })
+
+        data = ws.receive_json()
+        assert data["type"] == "leave"
+        assert data["room"] == "general"
+
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "message": "Hello!"
+        })
+
+        data = ws.receive_json()
+        assert data["type"] == "error"
+        assert data["message"] == "Not subscribed to this room"
+        
+def test_v2_multi_client_message(subscription_client):
+    with subscription_client.websocket_connect("/ws") as jack:
+        authenticate(jack, 1)
+        join_room(jack, "general")
+
+        with subscription_client.websocket_connect("/ws") as rose:
+            authenticate(rose, 2)
+            join_room(rose, "general")
+
+            jack.receive_json()  # Consume Rose's join event
+
+            jack.send_json({
+                "type": "message",
+                "room": "general",
+                "message": "Hello Rose!"
+            })
+
+            for ws in (jack, rose):
+                data = ws.receive_json()
+
+                assert data["type"] == "message"
+                assert data["username"] == "jack"
+                assert data["room"] == "general"
+                assert data["message"] == "Hello Rose!"
+                
+def test_v2_message_isolation(subscription_client):
+    with subscription_client.websocket_connect("/ws") as jack:
+        authenticate(jack, 1)
+        join_room(jack, "general")
+
+        with subscription_client.websocket_connect("/ws") as rose:
+            authenticate(rose, 2)
+            join_room(rose, "tech")
+
+            jack.send_json({
+                "type": "message",
+                "room": "general",
+                "message": "General message"
+            })
+
+            data = jack.receive_json()
+            assert data["message"] == "General message"
+
+            rose.send_json({
+                "type": "message",
+                "room": "tech",
+                "message": "Tech message"
+            })
+
+            data = rose.receive_json()
+            assert data["room"] == "tech"
+            assert data["message"] == "Tech message"
+            
+@pytest.mark.parametrize("message", [
+    "",
+    "   ",
+    123,
+    None,
+    [],
+    {}
+])
+def test_v2_invalid_message(subscription_client, message):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws)
+        join_room(ws, "general")
+
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "message": message
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "error"
+        assert data["message"] == "Expected a non-empty string"
+
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "message": "Valid message"
+        })
+
+        assert ws.receive_json()["message"] == "Valid message"
+        
+def test_v2_username_spoofing(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws, 1)
+        join_room(ws, "general")
+
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "username": "rose",
+            "message": "  Hello Pulse!  "
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "message"
+        assert data["username"] == "jack"
+        assert data["message"] == "Hello Pulse!"
+        assert data["room"] == "general"

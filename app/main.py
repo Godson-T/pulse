@@ -274,7 +274,7 @@ async def websocket_endpoint_v2(websocket: WebSocket):
                         {"type": "error", "message": "Expected a non-empty string"}
                     )
                     continue
-                if event_type not in ("join", "leave"):
+                if event_type not in ("join", "leave","message"):
                     await websocket.send_json(
                             {"type": "error", "message": "Unsupported event type"}
                         )
@@ -318,7 +318,31 @@ async def websocket_endpoint_v2(websocket: WebSocket):
 
                     await manager.broadcast(message, room_id)
                     await websocket.send_json(message)
-
+                elif event_type=='message':
+                    if websocket not  in manager.room[room_id]:
+                        await websocket.send_json({
+                             "type": "error",
+                            "message": "Not subscribed to this room"
+                        })
+                        continue
+                    message=data.get("message")
+                    
+                    if not isinstance(message,str) or not message.strip():
+                        await websocket.send_json({
+                             "type": "error",
+                            "message": "Expected a non-empty string"
+                            })
+                        continue
+                    message={
+                        "type":"message",
+                        "username":username,
+                        "room":room_id,
+                        "message":message.strip(),
+                        "sent_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    await manager.broadcast(message,room_id)
+                    
+                    
             except json.JSONDecodeError:
                 if time.time() >= expiration_time:
                     await websocket.close(code=1008)
