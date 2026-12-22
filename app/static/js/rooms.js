@@ -3,6 +3,7 @@ import { $ } from "./ui.js";
 
 let rooms = [];
 let roomRequest = 0;
+export const directory = () => rooms.slice();
 
 export const hasRoom = name => rooms.includes(name);
 
@@ -37,13 +38,14 @@ function drawRooms(names) {
   selectRoom();
 }
 
-export function invalidateRoomRequest() {
+export function cancelDirectoryUpdate() {
+
   roomRequest++;
 }
 
 export async function loadRooms() {
-  invalidateRoomRequest();
-  if (document.hidden || $("lobby").hidden || !$("stage").hidden) return;
+  cancelDirectoryUpdate();
+  if ($("lobby").hidden) return;
   const request = roomRequest;
   try {
     const response = await fetch("/get_rooms", { cache: "no-store" });
@@ -61,5 +63,5 @@ export async function loadRooms() {
     if (request !== roomRequest) return;
     $("directoryStatus").textContent = "Couldn’t refresh the room list.";
     $("retryRooms").hidden = false;
-  } 
+  }
 }
