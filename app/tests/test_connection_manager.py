@@ -179,3 +179,180 @@ async def test_broadcast_timeout_handling():
     assert set(manager.room["general"]) == {websocket1, websocket3}
 async def slow_send(message):
     await asyncio.sleep(3)
+
+def test_connect_valid_room():
+    
+    # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    #assert
+    assert manager.connect(websocket1,'general','jack') is True
+    assert manager.room['general'][websocket1]=='jack'
+    
+def test_connect_invalid_room():
+    # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    
+    assert manager.connect(websocket1,'football','jack') is False
+    assert 'football' not in manager.room
+    
+def test_duplicate_connection():
+     # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    
+    assert manager.connect(websocket1,'general','jack') is True
+    assert manager.connect(websocket1,'general','jack') is False
+    assert len(manager.room['general'])==1
+    
+def test_connect_multiple_rooms():
+     # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    assert manager.connect(websocket1,'general','jack') is True
+    assert manager.connect(websocket1,'tech','jack') is True
+    assert manager.connect(websocket1,'projects','jack') is True
+    
+    assert websocket1 in manager.room['general'] 
+    assert websocket1 in manager.room['tech']
+    assert websocket1 in manager.room['projects']
+    
+    
+def test_disconnect_all():
+    
+     # arrange
+    manager = connectionManager()
+    websocket1 = object()
+    #act
+    manager.connect(websocket1,'general','jack')
+    manager.connect(websocket1,'tech','jack')
+    manager.connect(websocket1,'projects','jack')
+    
+    #assert
+    removed=manager.disconnect_all(websocket1)
+    
+    assert set(removed)=={'general',"tech","projects"}
+    for room in manager.room.values():
+        assert websocket1 not in room
+def test_disconnect_all_isolation():
+    manager = connectionManager()
+    websocket1 = object()
+    websocket2 = object()
+    
+    
+    manager.connect(websocket1, "general", "jack")
+    manager.connect(websocket1, "tech", "jack")
+    manager.connect(websocket2, "general", "rose")
+    
+    manager.disconnect_all(websocket1)
+    
+    assert websocket1 not in manager.room['general']
+    assert websocket1 not in manager.room['tech']
+    assert websocket2 in manager.room['general']
+        
+    
+def test_repeated_disconnect_all():
+    #arrange
+    manager = connectionManager()
+    websocket = object()
+    #act
+    manager.connect(websocket, "general", "jack")
+    #assert
+    assert manager.disconnect_all(websocket) == ["general"]
+    assert manager.disconnect_all(websocket) == []
+
+@pytest.mark.asyncio
+async def test_multi_room_connection_failure():
+    manager = connectionManager()
+
+    jack = AsyncMock()
+    rose = AsyncMock()
+    john = AsyncMock()
+
+    jack.send_json.side_effect = RuntimeError("Connection failed")
+
+    manager.connect(jack, "general", "jack")
+    manager.connect(jack, "tech", "jack")
+    manager.connect(rose, "general", "rose")
+    manager.connect(john, "tech", "john")
+
+    message = {"type": "message", "message": "hello"}
+
+    await manager.broadcast(message, "general")
+
+    assert jack not in manager.room["general"]
+    assert jack not in manager.room["tech"]
+
+    assert rose in manager.room["general"]
+    assert john in manager.room["tech"]
+
+    assert jack.send_json.await_count == 1
+  
+@pytest.mark.asyncio
+async def test_multi_room_leave_event_routing():
+    manager = connectionManager()
+
+    jack = AsyncMock()
+    rose = AsyncMock()
+    john = AsyncMock()
+
+    jack.send_json.side_effect = RuntimeError("Connection failed")
+
+    manager.connect(jack, "general", "jack")
+    manager.connect(jack, "tech", "jack")
+    manager.connect(rose, "general", "rose")
+    manager.connect(john, "tech", "john")
+
+    message = {"type": "message", "message": "hello"}
+
+    await manager.broadcast(message, "general")
+
+    assert rose.send_json.await_count == 2
+    assert john.send_json.await_count == 1
+
+    rose.send_json.assert_any_await(message)
+
+    general_leave = rose.send_json.await_args_list[1].args[0]
+    tech_leave = john.send_json.await_args_list[0].args[0]
+
+    assert general_leave["type"] == "leave"
+    assert general_leave["room"] == "general"
+    assert general_leave["username"] == "jack"
+
+    assert tech_leave["type"] == "leave"
+    assert tech_leave["room"] == "tech"
+    assert tech_leave["username"] == "jack"
+    
+@pytest.mark.asyncio
+async def test_multi_room_timeout():
+    manager = connectionManager()
+
+    jack = AsyncMock()
+    rose = AsyncMock()
+    john = AsyncMock()
+
+    jack.send_json.side_effect = slow_send
+
+    manager.connect(jack, "general", "jack")
+    manager.connect(jack, "tech", "jack")
+    manager.connect(jack, "projects", "jack")
+
+    manager.connect(rose, "general", "rose")
+    manager.connect(john, "tech", "john")
+
+    message = {"type": "message", "message": "hello"}
+
+    await manager.broadcast(message, "general")
+
+    for room in manager.room.values():
+        assert jack not in room
+
+    jack.close.assert_awaited_once()
+
+    assert jack.send_json.await_count == 1
+    assert rose.send_json.await_count == 2
+    assert john.send_json.await_count == 1
+
+    assert manager.disconnect_all(jack) == []
+    

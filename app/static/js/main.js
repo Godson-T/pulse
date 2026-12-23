@@ -1,8 +1,8 @@
 // App entry point: view flow and event wiring.
 import * as ui from "./ui.js";
 import * as auth from "./auth.js";
-import { hasRoom, selectRoom, loadRooms, invalidateRoomRequest } from "./rooms.js";
-import { openSocket, closeSocket, sendMessage } from "./websocket.js";
+import { hasRoom, selectRoom, loadRooms, directory } from "./rooms.js";
+import { openSocket, closeSocket, sendFrame } from "./websocket.js";
 
 const { $ } = ui;
 let mode = "login";
@@ -13,7 +13,7 @@ const sessionExpired = () => logout("Your session expired. Log in again.");
 
 function actionLabel() {
   if (mode === "member") return "Join room";
-  return mode === "register" ? "Create account" : "Log in & join";
+  return mode === "register" ? "Create account" : "Log in";
 }
 
 function setMode(next) {
@@ -26,6 +26,7 @@ function setMode(next) {
     register ? "Choose a username and a password." : "Log in and choose your room.";
   $("credentials").hidden = member;
   $("username").disabled = $("password").disabled = member;
+  $("roomField").querySelector("label").textContent = member ? "Room name" : "Room name (optional)";
   $("roomField").hidden = $("roomName").disabled = register;
   $("password").autocomplete = register ? "new-password" : "current-password";
   $("submitText").textContent = actionLabel();
@@ -36,92 +37,157 @@ function setMode(next) {
   ui.formError();
 }
 
-function disconnect() {
-  closeSocket();
-  ui.setConnected(false);
-}
+const joined = new Map();
+let identity = "";
+let pending;
+let operationTimer;
 
 function showLobby() {
   $("chat").hidden = true;
   $("lobby").hidden = false;
-  ui.status("Disconnected");
   document.title = "Pulse";
-  // A stored session keeps room selection available after leaving chat.
   setMode(auth.getSession() ? "member" : "login");
   loadRooms();
 }
 
-function leaveRoom() {
-  disconnect();
+function reset() {
+  clearTimeout(operationTimer);
+  pending = null;
+  identity = activeRoom = "";
+  joined.clear();
+  closeSocket();
   ui.clearStage();
-  showLobby();
-  $("roomName").focus();
-}
-
-// Manual logout and server policy closes remove the JWT and close the socket.
-function logout(message = "") {
-  disconnect();
-  auth.clearSession();
-  ui.clearStage();
-  $("password").value = "";
+  ui.setConnected(false);
   ui.clearDraft();
   $("log").replaceChildren();
+  $("channels").replaceChildren();
+  ui.status("Disconnected");
+}
+
+function logout(message = "") {
+  reset();
+  auth.clearSession();
+  $("password").value = $("roomName").value = "";
+  selectRoom();
   ui.showPassword(false);
   showLobby();
   ui.formError(message);
   $("username").focus();
 }
 
-function joinFailed(room, reconnecting) {
-  disconnect();
-  ui.clearStage();
-  ui.status("Disconnected");
-  if (reconnecting) return ui.showBanner("Couldn’t reconnect.");
-  ui.showStage(`Couldn’t join #${room}. Check your connection.`);
-  $("stageActions").hidden = false;
-  $("retryJoin").focus();
+function lost(code) {
+  if (code === 1008) return sessionExpired();
+  const previous = activeRoom || pending?.room || $("roomName").value;
+  reset();
+  $("roomName").value = previous;
+  selectRoom();
+  showLobby();
+  ui.formError("Connection lost. Choose a room to reconnect.");
 }
 
-function ready() {
+function drawChannels() {
+  const nav = $("channels");
+  nav.replaceChildren();
+  const heading = document.createElement("h2");
+  heading.textContent = "Your rooms";
+  nav.append(heading);
+  for (const room of new Set([...joined.keys(), ...directory()])) {
+    const button = document.createElement("button");
+    const member = joined.has(room);
+    button.textContent = member ? "# " + room : "+ Join " + room;
+    button.disabled = Boolean(pending);
+    if (!member && nav.children.length === joined.size + 1) button.className = "available";
+    if (room === activeRoom) button.setAttribute("aria-current", "page");
+    button.onclick = () => member ? display(room) : request("join", room);
+    nav.append(button);
+  }
+  $("leave").disabled = Boolean(pending);
+}
+
+function display(room) {
+  if (joined.has(activeRoom)) joined.get(activeRoom).draft = $("draft").value;
+  activeRoom = room;
+  const state = joined.get(room);
+  ui.enterRoom(room, false);
+  for (const frame of state.frames) ui.renderFrame(frame, identity);
+  $("log").scrollTop = $("log").scrollHeight;
+  $("draft").value = state.draft;
+  ui.resizeDraft();
   ui.setConnected(true);
+  drawChannels();
   $("draft").focus();
 }
 
-function join(room, reconnecting = false) {
-  const session = auth.getSession();
-  // Check local token expiry before opening a fresh room socket.
-  if (!session || session.expires <= Date.now()) return sessionExpired();
-  invalidateRoomRequest();
-  disconnect();
+function request(type, room) {
+  if (!identity || pending) return;
+  if (type === "join" && joined.has(room)) return display(room);
   ui.clearStage();
-  activeRoom = room;
-  $("banner").hidden = true;
-  ui.status("Connecting…");
-  if (!reconnecting) ui.beginJoin(room);
-  openSocket(room, session, {
-    onFrame: frame => ui.renderFrame(frame, session.username),
-    onFail: () => joinFailed(room, reconnecting),
-    onRejected: () => logout("Your session ended. Log in again."),
-    onLost() {
-      disconnect();
+  pending = {type, room};
+  if (type === "join") ui.beginJoin(room);
+  if (type === "leave") ui.showStage("Leaving #" + room + "…");
+  if (!sendFrame(pending)) return lost();
+  operationTimer = setTimeout(lost, 10000);
+}
+
+function receive(frame) {
+  const {type, room, username} = frame;
+  if (type === "error") {
+    clearTimeout(operationTimer);
+    pending = null;
+    ui.clearStage();
+    ui.setConnected(Boolean(activeRoom));
+    if (!activeRoom) return ui.formError(frame.message);
+    $("reconnect").hidden = true;
+    ui.showBanner(frame.message);
+    return;
+  }
+  // The current protocol echoes operations without a request ID.
+  if (pending && pending.room === room && pending.type === type && username === identity) {
+    clearTimeout(operationTimer);
+    pending = null;
+    if (type === "join") {
+      const state = {draft:"", frames:[frame]};
+      joined.set(room, state);
+      ui.reveal(room, () => joined.get(room) === state, () => display(room));
+    } else {
       ui.clearStage();
-      ui.status("Disconnected");
-      ui.showBanner("Connection lost.");
-    },
-    async onAccepted(connection) {
-      const mount = () => {
-        ui.enterRoom(room, reconnecting);
-        connection.flush();
-        ui.status("Connected");
-      };
-      if (reconnecting) {
-        mount();
-        return ready();
+      joined.delete(room);
+      activeRoom = "";
+      ui.clearDraft();
+      $("log").replaceChildren();
+      if (joined.size) display(joined.keys().next().value);
+      else {
+        ui.setConnected(false);
+        $("roomName").value = "";
+        selectRoom();
+        showLobby();
       }
-      // The server confirmed the join, so start the transition right away.
-      if (await ui.reveal(room, connection.isCurrent, mount)) ready();
     }
-  });
+    return;
+  }
+  if (!joined.has(room) || !["message","join","leave"].includes(type)) return;
+  const frames = joined.get(room).frames;
+  frames.push(frame);
+  if (frames.length > 500) frames.shift();
+  if (room === activeRoom) {
+    ui.renderFrame(frame, identity);
+    if ($("log").childElementCount > 500) $("log").firstElementChild.remove();
+  }
+}
+
+function connect(room = "") {
+  const session = auth.getSession();
+  if (!session || session.expires <= Date.now()) return sessionExpired();
+  if (identity) return request("join", room);
+  ui.status("Connecting…");
+  ui.showStage("Connecting…");
+  openSocket(session.token, name => {
+    identity = name;
+    ui.status("Connected");
+    ui.clearStage();
+    if (room) request("join", room);
+    else $("roomName").focus();
+  }, receive, lost);
 }
 
 $("authForm").onsubmit = async event => {
@@ -130,10 +196,10 @@ $("authForm").onsubmit = async event => {
   ui.unlockAudio();
   ui.formError();
   const room = $("roomName").value.trim().toLowerCase();
-  if (mode !== "register" && !hasRoom(room)) {
+  if ((mode === "member" || (mode === "login" && room)) && !hasRoom(room)) {
     return ui.formError("Choose a room from the directory.", "roomName");
   }
-  if (mode === "member") return join(room);
+  if (mode === "member") return connect(room);
   const username = $("username").value.trim();
   const password = $("password").value;
   const registering = mode === "register";
@@ -160,10 +226,8 @@ $("authForm").onsubmit = async event => {
     setMode("member");
     if (registering) {
       $("intro").textContent = "Account created. Choose a room to join.";
-      $("roomName").focus();
-    } else {
-      join(room);
     }
+    connect(registering ? "" : room);
   } catch (error) {
     if (created) setMode("login");
     ui.formError(created ? `Account created. ${error.message}` : error.message);
@@ -177,7 +241,7 @@ $("authForm").onsubmit = async event => {
 $("composer").onsubmit = event => {
   event.preventDefault();
   const message = $("draft").value.trim();
-  if (!message || !ui.isConnected() || !sendMessage(message)) return;
+  if (!message || !ui.isConnected() || pending || !joined.has(activeRoom) || !sendFrame({type:"message", room:activeRoom, message})) return;
   // The server echo is displayed, so its username and timestamp are authoritative.
   ui.clearDraft();
   $("draft").focus();
@@ -205,16 +269,13 @@ $("switchMode").onclick = () => {
 };
 $("roomName").oninput = selectRoom;
 $("retryRooms").onclick = loadRooms;
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) invalidateRoomRequest();
-  else loadRooms();
-});
-$("leave").onclick = $("back").onclick = leaveRoom;
+$("leave").onclick = () => request("leave", activeRoom);
 $("logout").onclick = () => logout();
-$("retryJoin").onclick = () => { ui.unlockAudio(); join(activeRoom); };
-$("reconnect").onclick = () => { ui.unlockAudio(); join(activeRoom, true); };
-
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !$("lobby").hidden) loadRooms();
+});
 auth.restore(sessionExpired);
 ui.paintSound();
 showLobby();
-$(mode === "member" ? "roomName" : "username").focus();
+if (auth.getSession()) connect();
+else $("username").focus();

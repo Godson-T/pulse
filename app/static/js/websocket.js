@@ -1,69 +1,47 @@
-// One room socket at a time. Reports events through handlers and never touches the DOM.
-let socket = null;
-let handshakeTimer;
+let socket;
+let timer;
 
-// Detach callbacks before closing so stale socket events cannot change views.
 export function closeSocket() {
-  clearTimeout(handshakeTimer);
+  clearTimeout(timer);
   const previous = socket;
   socket = null;
-  if (previous) {
-    previous.onopen = previous.onmessage = previous.onerror = previous.onclose = null;
-    previous.close();
-  }
+  previous?.close();
 }
 
-export function sendMessage(message) {
+export function sendFrame(frame) {
   if (socket?.readyState !== WebSocket.OPEN) return false;
-  socket.send(JSON.stringify({ message }));
+  socket.send(JSON.stringify(frame));
   return true;
 }
 
-export function openSocket(room, { token, username }, handlers) {
+export function openSocket(token, onAuth, onFrame, onLost) {
   closeSocket();
-  // The FastAPI route accepts exactly one path parameter: room_id.
-  const url = new URL(`/ws/${encodeURIComponent(room)}`, location.origin);
+  const url = new URL("/ws", location.origin);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   let ws;
   try { ws = new WebSocket(url); }
-  catch { handlers.onFail(); return; }
+  catch { onLost(); return; }
   socket = ws;
   let accepted = false;
-  let mounted = false;
-  const pending = [];
-  const connection = {
-    isCurrent: () => socket === ws,
-    // Deliver the frames held during the loader, then stream new ones directly.
-    flush() {
-      mounted = true;
-      pending.splice(0).forEach(handlers.onFrame);
-    }
-  };
-  handshakeTimer = setTimeout(handlers.onFail, 10000);
-  // websocket.receive_text() expects the JWT itself as the first frame.
-  ws.onopen = () => ws.send(token);
+  timer = setTimeout(() => {
+    if (socket === ws) { closeSocket(); onLost(); }
+  }, 10000);
+  ws.onopen = () => { if (ws === socket) ws.send(token); };
   ws.onmessage = event => {
-    if (socket !== ws) return;
+    if (ws !== socket) return;
     let frame;
     try { frame = JSON.parse(event.data); } catch { return; }
     if (!frame || typeof frame !== "object") return;
-    if (frame.type !== "error" && frame.room !== room) return;
-    if (mounted) return handlers.onFrame(frame);
-    pending.push(frame);
-    // Wait for the server's own-user join broadcast before revealing chat.
-    const ownJoin = frame.type === "join" &&
-      typeof frame.username === "string" &&
-      frame.username.toLowerCase() === username.toLowerCase();
-    if (accepted || !ownJoin) return;
+    if (accepted) return onFrame(frame);
+    if (frame.type !== "auth_ok" || !frame.username) return;
+    clearTimeout(timer);
     accepted = true;
-    clearTimeout(handshakeTimer);
-    handlers.onAccepted(connection);
+    onAuth(frame.username);
   };
-  // Code 1008 means the server rejected the session or membership.
   ws.onclose = event => {
-    if (socket !== ws) return;
-    if (event.code === 1008) return handlers.onRejected();
-    if (!mounted) return handlers.onFail();
-    handlers.onLost();
+    if (ws !== socket) return;
+    clearTimeout(timer);
+    socket = null;
+    onLost(event.code);
   };
 }
