@@ -114,115 +114,6 @@ def get_rooms():
         rooms_exist.append(room)
     return rooms_exist
 
-
-@app.websocket("/ws/{room_id}")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    room_id: str,
-):
-
-    if room_id not in manager.room:
-        await websocket.close(code=1008)
-        return
-
-    await websocket.accept()
-    joined_room = False
-    try:
-        token = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
-        user_token = decode_token(token)
-        user_id = int(user_token["sub"])
-        expiration_time = user_token["exp"]
-        username = await asyncio.to_thread(
-            retrieve_user, user_id
-        )  # pass function(),argument
-        if not username:
-            await websocket.close(code=1008)
-            return
-
-        manager.connect(websocket, room_id, username)
-        joined_room = True
-        message = {
-            "type": "join",
-            "username": username,
-            "room": room_id,
-            "sent_at": datetime.now(timezone.utc).isoformat(),
-        }
-
-        await manager.broadcast(message, room_id)
-        while True:
-            try:
-                data = await websocket.receive_json()
-                room = manager.room.get(room_id, {})
-            except json.JSONDecodeError:
-                room = manager.room.get(room_id, {})
-                if websocket not in room:
-                    await websocket.close(code=1008)
-                    return
-                if time.time() >= expiration_time:
-                    await websocket.close(code=1008)
-                    return
-
-                await websocket.send_json({"type": "error", "message": "Invalid JSON"})
-                continue
-
-            if (
-                expiration_time - time.time() <= 0
-            ):  # checking the expiry of token before messaging
-                await websocket.close(code=1008)
-                return
-            # checking if the user in the  room
-
-            if websocket not in room:
-                await websocket.close(code=1008)
-                return
-            if not isinstance(data, dict):
-                await websocket.send_json(
-                    {"type": "error", "message": "Expected a JSON object"}
-                )
-                continue
-            message = data.get("message")
-            if not isinstance(message, str) or not message.strip():
-                await websocket.send_json(
-                    {"type": "error", "message": "Expected a non-empty string"}
-                )
-                continue
-            message_data = {
-                "type": "message",
-                "username": username,
-                "room": room_id,
-                "message": message.strip(),
-                "sent_at": datetime.now(timezone.utc).isoformat(),
-            }
-            await manager.broadcast(message_data, room_id)
-
-    except jwt.InvalidTokenError:
-        await websocket.close(code=1008)
-        return
-    except asyncio.TimeoutError:
-        await websocket.close(code=1008)
-        return
-    except ValueError:
-        await websocket.close(code=1008)
-        return
-
-    except WebSocketDisconnect:
-        pass
-
-    finally:
-        if joined_room:
-            if manager.disconnect(websocket, room_id):
-
-                message = {
-                    "type": "leave",
-                    "username": username,
-                    "room": room_id,
-                    "sent_at": datetime.now(timezone.utc).isoformat(),
-                }
-
-                if room_id in manager.room:
-                    await manager.broadcast(message, room_id)
-
-
 def retrieve_user(user_id: int) -> str | None:
     with SessionLocal() as db:
         existing_user = db.query(User).filter(User.id == user_id).first()
@@ -231,13 +122,14 @@ def retrieve_user(user_id: int) -> str | None:
 
 
 @app.websocket("/ws")
-async def websocket_endpoint_v2(websocket: WebSocket):
+async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     try:
         token = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
         user_token = decode_token(token)
         user_id = int(user_token["sub"])
         expiration_time = user_token["exp"]
+        
         username = await asyncio.to_thread(
             retrieve_user, user_id
         )  # pass function(),argument
