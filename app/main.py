@@ -11,6 +11,8 @@ from models import User
 from collections import deque
 from fastapi.staticfiles import StaticFiles
 
+MAX_MESSAGE_LENGTH = 2000
+
 app = FastAPI()
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.include_router(auth_router)
@@ -225,11 +227,18 @@ async def websocket_endpoint(websocket: WebSocket):
                             "message": "Expected a non-empty string"
                             })
                         continue
+                    message=message.strip()
+                    if len(message) > MAX_MESSAGE_LENGTH:
+                        await websocket.send_json({
+                            "type": "error",
+                            "message": f"Message exceeds the maximum length of {MAX_MESSAGE_LENGTH} characters"
+                            })
+                        continue
                     message={
                         "type":"message",
                         "username":username,
                         "room":room_id,
-                        "message":message.strip(),
+                        "message":message,
                         "sent_at": datetime.now(timezone.utc).isoformat(),
                     }
                     await manager.broadcast(message,room_id)
