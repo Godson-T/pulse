@@ -508,3 +508,70 @@ def test_v2_username_spoofing(subscription_client):
         assert data["username"] == "jack"
         assert data["message"] == "Hello Pulse!"
         assert data["room"] == "general"
+        
+def test_message_at_max_length(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws, 1)
+        join_room(ws, "general")
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "username": "rose",
+            "message": "a"*2000
+        })
+        data = ws.receive_json()
+
+    assert data["type"] == "message"
+    assert len(data["message"]) == 2000
+    assert data["message"] == "a" * 2000
+    
+def test_message_exceeds_max_length(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws, 1)
+        join_room(ws, "general")
+
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "username": "rose",
+            "message": "a" * 2001
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "error"
+        assert data["message"] == ("Message exceeds the maximum length of 2000 characters")
+        
+def test_message_recovery_after_length_error(subscription_client):
+    with subscription_client.websocket_connect("/ws") as ws:
+        authenticate(ws, 1)
+        join_room(ws, "general")
+
+        # Send an oversized message
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "username": "rose",
+            "message": "a" * 2001
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "error"
+        assert data["message"] == (
+            "Message exceeds the maximum length of 2000 characters"
+        )
+
+        # Send a valid message using the same connection
+        ws.send_json({
+            "type": "message",
+            "room": "general",
+            "username": "rose",
+            "message": "Hello"
+        })
+
+        data = ws.receive_json()
+
+        assert data["type"] == "message"
+        assert data["message"] == "Hello"
+        assert data["room"] == "general"
